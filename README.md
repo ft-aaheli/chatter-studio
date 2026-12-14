@@ -34,3 +34,7 @@ Use Preview voice before playing the scene. Record scene starts at the beginning
 - tests/ contains Python Playwright checks for a running server with /usr/bin/chromium. Run python3 tests/voices_size.py for the character size and voice test.
 
 Model weights, recordings, installed dependencies and native libraries are excluded. Review the [Lessac model card](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium), eSpeak NG GPL terms and Flite terms before redistribution.
+
+## Walk & Talk
+
+Pogo and Riff walk with the dialogue clock. Enable Walk & talk and Body movement. Uploading a background replaces the scrolling park with a fixed image. This recovery branch reconstructs the walking update from the development session. Install the dependencies and run the model setup above before using neural speech.

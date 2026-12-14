@@ -70,6 +70,8 @@ function frame(now){
  $('leadValue').value=$('lead').value+' ms'
  const ms=pos*1000+Number($('lead').value)
  const active=turns.find(v=>v.start<=ms&&ms<v.end)?.who
+ gait=measureGait()
+ drawTrail()
  actors.forEach((draw,i)=>draw(t+i*1.2,m,active===i?ms:-1))
  if(buffer&&active===undefined)$('status').textContent='Rest'
  $('seek').value=pos
@@ -86,7 +88,7 @@ function duplicate(from,to){
 duplicate('left','right')
 duplicate('cast','second')
 $('second').querySelector('h3').textContent='B　Character'
-$('Bavatar').value='blob'
+$('Bavatar').value='riff'
 $('Bengine').value='warm'
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
@@ -98,9 +100,9 @@ function place(){
 for(const id of ['width','cover','color'])$(id).oninput=place
 function switchAvatar(){
  const id=$('avatar').value
- for(const name of ['fox','pickle','blob','toast','custom'])$(name).style.display=name===id?'block':'none'
+ for(const name of ['pogo','riff','fox','pickle','blob','toast','custom'])$(name).style.display=name===id?'block':'none'
  $('options').hidden=id!=='custom'
- $(({fox:'foxLips',pickle:'pickleLips',blob:'blobLips',toast:'toastLips',custom:'overlay'})[id]).append($('animated'))
+ $(({pogo:'pogoLips',riff:'riffLips',fox:'foxLips',pickle:'pickleLips',blob:'blobLips',toast:'toastLips',custom:'overlay'})[id]).append($('animated'))
 }
 $('avatar').onchange=switchAvatar
 switchAvatar()
@@ -141,6 +143,7 @@ function animateAvatar(t,m,source){
   const beat=source?Math.abs(Math.sin(pos*6)):0
   const lean=sway*(source?2:1)
   rig.querySelector('.bounce').setAttribute('transform','translate(0 '+(-m*(beat*6+2*Math.sin(t*2)))+') rotate('+lean+' 170 260)')
+  if(rig.querySelector('.stride'))stride(rig,index)
   rig.querySelector('.hat').setAttribute('transform','rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
   rig.querySelector('.blink').setAttribute('transform','translate(0 145) scale(1 '+Math.min(1,.08+Math.abs(t%3.8-2)*11)+') translate(0 -145)')
@@ -349,6 +352,7 @@ async function inlineImage(url){
  })
 }
 async function paint(r){
+ if(!trail.hidden)r.terrain.getContext('2d').drawImage(trail,0,0)
  const bg=r.bg,c=r.c,w=c.canvas.width,h=c.canvas.height
  const actors=await Promise.all(nodes.filter(n=>!n.hidden).sort((a,b)=>Number(a.style.zIndex)-Number(b.style.zIndex)).map(async n=>{
   const svg=Array.from(n.children).find(s=>s.style.display!=='none')
@@ -371,6 +375,7 @@ async function paint(r){
   const k=Math.max(w/bg.width,h/bg.height)
   c.drawImage(bg,(w-bg.width*k)/2,(h-bg.height*k)/2,bg.width*k,bg.height*k)
  }
+ if(!trail.hidden)c.drawImage(r.terrain,0,0,w,h)
  for(const a of actors)c.drawImage(a.img,a.x,a.y,a.width,a.height)
 }
 function finishTake(){
@@ -386,7 +391,7 @@ async function beginTake(){
  surface.width=1160;surface.height=800
  const c=surface.getContext('2d'),gradient=c.createLinearGradient(0,0,980,980)
  gradient.addColorStop(0,'#c1f1e7');gradient.addColorStop(1,'#76cecc')
- const r={c,gradient,images:new Map(),bg:background?await imageFrom(background):null}
+ const r={c,gradient,terrain:trail.cloneNode(false),images:new Map(),bg:background?await imageFrom(background):null}
  for(const el of stage.querySelectorAll('image[href]')){
   const url=el.getAttribute('href')
   r.images.set(url,await inlineImage(url))
@@ -474,5 +479,95 @@ for(const prefix of ['','B']){
    previewSource.start()
    button.textContent='■ Stop preview'
   }catch{if(token===previewId)button.textContent='Preview failed · Retry'}
+ }
+}
+
+const trail=document.createElement('canvas')
+trail.width=1160;trail.height=800
+trail.style.cssText='position:absolute;inset:0;width:100%;height:100%;margin:0;pointer-events:none'
+stage.prepend(trail)
+const walking=()=>$('walk').checked&&$('motion').checked
+const parkSpeed=337
+let gait=null
+function measureGait(){
+ if(!walking()||!buffer)return null
+ const scales=nodes.map(node=>{
+  if(node.hidden)return 0
+  const svg=Array.from(node.children).find(s=>s.style.display==='block'&&s.querySelector('.stride'))
+  return svg?svg.getBoundingClientRect().width/stage.clientWidth*trail.width/340:0
+ })
+ const visible=scales.filter(Boolean)
+ if(!visible.length)return null
+ const duration=buffer.duration
+ const cadence=Math.max(2.08,parkSpeed/(112*Math.min(...visible)))
+ const intervals=Math.max(1,Math.ceil(duration*cadence-.35))
+ const period=duration/intervals
+ const time=Math.min(intervals,pos/period)+.5
+ const step=Math.floor(time)
+ const first=step===0,last=step===intervals
+ const fraction=first?(time-.5)*2:last?(time-step)*2:time-step
+ const u=Math.max(0,Math.min(1,fraction))
+ const partial=first||last
+ const progress=u*u*(3-2*u)
+ return {scales,step,intervals,first,last,u,partial,progress,
+  length:parkSpeed*period,scroll:parkSpeed*pos}
+}
+function stride(rig,index){
+ const g=gait
+ const active=g&&g.scales[index]&&pos>0&&pos<buffer.duration
+ const u=active?g.u:0
+ const lift=Math.sin(Math.PI*u)**2
+ const weight=!active?0:g.first?g.progress:g.last?1-g.progress:1
+ const bob=-6*lift*(active&&g.partial ? .55:1)
+ const lean=active?2.5*Math.cos(Math.PI*(g.step+u))*weight:0
+ if(active)rig.querySelector('.bounce').setAttribute('transform','translate(0 '+bob+') rotate('+lean+' 170 254)')
+ rig.querySelector('.tail')?.setAttribute('transform','rotate('+(-4*lean)+' 134 257)')
+ rig.querySelectorAll('.stride').forEach((leg,i)=>{
+  const side=i?1:-1
+  const swinging=active&&i===g.step%2
+  const up=swinging?lift:0
+  const hip=170+side*4
+  let dx=0,spread=1
+  if(active){
+   const start=g.first?0:swinging?-.5:.5
+   const travel=u*(g.partial ? .5:1)
+   const advance=swinging?g.progress*(g.partial?1:2):0
+   dx=(start+advance-travel)*g.length/g.scales[index]
+   const finalSwing=g.intervals-((g.intervals-i)%2)
+   const opening=g.step<i?1:g.step===i?1-g.progress:0
+   const closing=g.step>finalSwing?1:g.step===finalSwing?g.progress:0
+   spread=opening+closing
+  }
+  const x=hip+dx+side*16*spread,y=322+side*6-up*30
+  const knee=(hip+x)*.5+6+up*23
+  leg.querySelector('.leg').setAttribute('d','M'+hip+' '+(248+bob)+' L'+knee+' '+((y+248+bob)/2)+' L'+x+' '+y)
+  leg.querySelector('.leg').setAttribute('stroke',i?'#28233c':'#544e70')
+  leg.querySelector('.boot').setAttribute('transform','translate('+x+' '+y+') rotate('+(up*(26-48*u))+') scale(.88 1)')
+  rig.querySelectorAll('.arm')[i].setAttribute('transform','rotate('+(-12*side+dx*.81)+' '+(i?225:115)+' 202)')
+ })
+}
+function drawTrail(){
+ trail.hidden=!!background||!walking()||!nodes.some(n=>!n.hidden&&Array.from(n.children).some(s=>s.style.display==='block'&&s.querySelector('.stride')))
+ if(trail.hidden)return
+ const scroll=gait?.scroll||0
+ const c=trail.getContext('2d')
+ const sky=c.createLinearGradient(0,0,0,600)
+ sky.addColorStop(0,'#90d9ff');sky.addColorStop(1,'#fff8ca')
+ c.fillStyle=sky;c.fillRect(0,0,1160,800)
+ function oval(x,y,w,h,color){
+  c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.fill()
+ }
+ oval(940,127,68,68,'#ffdf74')
+ for(let x=-300-scroll*25/parkSpeed%440;x<1500;x+=440)oval(x,540,340,210,'#82ccb5')
+ c.fillStyle='#a8d878';c.fillRect(0,510,1160,290)
+ for(let x=90-scroll*78/parkSpeed%390;x<1360;x+=390){
+  c.fillStyle='#906044';c.fillRect(x-12,330,24,218)
+  oval(x,305,95,122,'#399d80');oval(x-31,262,70,86,'#60bc78')
+  oval(x+28,324,12,12,'#ff9777');oval(x-25,273,12,12,'#ff9777')
+ }
+ c.fillStyle='#f8ce92';c.fillRect(0,585,1160,171)
+ for(let x=-scroll%192;x<1350;x+=192){
+  oval(x,695,32,6,'#eab47b');oval(x+95,622,22,4,'#ffedbb')
+  oval(x+72,776,9,7,'#fffdf1');oval(x,562,7,6,'#fff6a2')
  }
 }

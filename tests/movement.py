@@ -4,6 +4,7 @@ with sync_playwright() as p:
  t=b.new_page()
  t.on('pageerror',lambda e:print(e))
  t.goto('http://localhost:3000')
+ t.select_option('#avatar','pickle')
  t.set_default_timeout(5000)
  def yaw():return t.evaluate("document.querySelector('#pickle .blink').parentNode.transform.baseVal.getItem(0).matrix.e")
  def move(id,dx,dy):
