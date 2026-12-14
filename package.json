@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "@echogarden/espeak-ng-emscripten": "^0.3.5"
+  },
+  "name": "chatter-studio",
+  "private": true,
+  "scripts": {
+    "start": "sh start.sh",
+    "setup-model": "sh setup-model.sh"
+  }
+}
