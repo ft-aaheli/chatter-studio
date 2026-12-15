@@ -80,6 +80,7 @@ function renderFrame(now){
  gait=measureGait()
  drawTrail()
  actors.forEach((draw,i)=>draw(t+i*1.2,m,active===i?ms:-1))
+ drawTextLayer()
  if(take&&!take.offline&&!take.done){
   try{
    paint(take)
@@ -315,7 +316,7 @@ async function renderDialogue(text){
    samples[j]=raw[n]+((raw[n+1]??raw[n])-raw[n])*(k-n)
   }
   const start=total/22.05,end=(total+samples.length)/22.05
-  turns.push({who,start,end})
+  turns.push({who,start,end,text:match[2].trim()})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -499,6 +500,7 @@ function paint(r){
   for(const draw of parts)draw(c)
   c.restore()
  }
+ if(!overlayCanvas.hidden)c.drawImage(overlayCanvas,0,0,w,h)
 }
 function finishTake(){
  if(!take||take.done)return
@@ -635,7 +637,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.4'
+document.querySelector('h1').textContent='Animation studio · Video 2.5'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -718,6 +720,86 @@ duo.onchange=()=>{
 }
 for(const id of ['mode','avatar','Bavatar'])$(id).addEventListener('change',syncDuo)
 syncDuo()
+// A single transparent layer keeps preview and exported text identical.
+const captionControls=document.createElement('fieldset')
+captionControls.style.cssText='margin:16px 0;border:1px solid #dfdced;border-radius:14px;padding:12px 14px'
+captionControls.innerHTML=`
+ <legend style="font-weight:700;font-size:14px">On-screen text</legend>
+ <label style="margin-top:0"><input id="subtitles" type="checkbox"> Spoken captions</label>
+ <label><input id="showHook" type="checkbox"> Opening story hook</label>
+ <div id="hookSettings" hidden>
+  <input id="hookText" type="text" aria-label="Story hook text" maxlength="60" placeholder="Why did we pass this tree twice?" style="width:100%;padding:10px;border:1px solid #cbc7df;border-radius:8px;font:inherit">
+  <label>Show for <select id="hookSeconds"><option value="2">2 seconds</option><option value="3" selected>3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option></select></label>
+ </div>`
+$('scriptText').after(captionControls)
+$('showHook').onchange=()=>{$('hookSettings').hidden=!$('showHook').checked}
+const overlayCanvas=document.createElement('canvas')
+overlayCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;margin:0;pointer-events:none;background:transparent;z-index:5'
+overlayCanvas.hidden=true
+stage.append(overlayCanvas)
+const pen=overlayCanvas.getContext('2d')
+let lastOverlay=''
+function textLines(text,size,width){
+ pen.font='800 '+size+'px system-ui,sans-serif'
+ const rows=[]
+ let line=''
+ for(const word of text.trim().split(/\s+/)){
+  const next=line?line+' '+word:word
+  if(line&&pen.measureText(next).width>width){rows.push(line);line=word}
+  else line=next
+ }
+ if(line)rows.push(line)
+ return rows
+}
+function drawTextLayer(){
+ const w=trail.width,h=trail.height,unit=Math.min(w,h)
+ const now=pos*1000
+ const turn=$('subtitles').checked&&buffer&&turns.find(t=>t.start<=now&&now<t.end)
+ const hook=$('showHook').checked&&pos<+$('hookSeconds').value?$('hookText').value.trim():''
+ const size=Math.round(unit*.057)
+ let caption=''
+ if(turn){
+  // The speech API gives line boundaries. Estimate phrase times by text length.
+  if(turn.wrapWidth!==w||turn.wrapSize!==size){
+   turn.wrapWidth=w;turn.wrapSize=size
+   turn.rows=textLines(turn.text,size,w*.86)
+   turn.weight=turn.rows.reduce((n,row)=>n+row.length,0)
+  }
+  let offset=turn.weight*(now-turn.start)/(turn.end-turn.start)
+  for(const row of turn.rows){
+   caption=row
+   offset-=row.length
+   if(offset<0)break
+  }
+ }
+ const key=JSON.stringify([w,h,hook,caption,turn?.who])
+ if(key===lastOverlay)return
+ lastOverlay=key
+ overlayCanvas.hidden=!(caption||hook)
+ if(overlayCanvas.hidden)return
+ if(overlayCanvas.width!==w||overlayCanvas.height!==h){
+  overlayCanvas.width=w;overlayCanvas.height=h
+ }else pen.clearRect(0,0,w,h)
+ function card(rows,font,top){
+  pen.font='800 '+font+'px system-ui,sans-serif'
+  pen.textAlign='center';pen.textBaseline='middle'
+  const pad=unit*.024,line=font*1.36
+  const width=Math.min(w*.86,Math.max(...rows.map(s=>pen.measureText(s).width)))+2*pad
+  const height=line*rows.length+unit*.018
+  const y=top?h*.035:h*.96-height
+  pen.fillStyle=top?'#ffde72':'rgba(26,20,48,.92)'
+  pen.beginPath();pen.roundRect((w-width)/2,y,width,height,unit*.021);pen.fill()
+  pen.fillStyle=top?'#241c38':turn.who?'#ffe2a5':'#ffffff'
+  rows.forEach((row,i)=>pen.fillText(row,w/2,y+height/2+(i-(rows.length-1)/2)*line,w*.86))
+ }
+ if(hook){
+  let font=Math.round(unit*.062),rows=textLines(hook,font,w*.86)
+  while(rows.length>2&&font>unit*.026)rows=textLines(hook,--font,w*.86)
+  card(rows,font,true)
+ }
+ if(caption)card([caption],size,false)
+}
+
 const scenery=document.createElement('select')
 scenery.id='scenery'
 const sceneLabel=document.createElement('label')
