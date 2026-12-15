@@ -536,9 +536,22 @@ function setFormat(){
  for(const point of [...spots,single])point.manual=false
  layout()
 }
+let gait=null
+// Earlier Docker images can serve the original HTML alongside updated JS.
+if(!$('format')){
+ const label=document.createElement('label')
+ label.textContent='Video size '
+ const select=document.createElement('select')
+ select.id='format'
+ for(const [ratio,w,h] of [['Original',1160,800],['9:16',1080,1920],['1:1',1080,1080],['16:9',1920,1080],['4:5',1080,1350],['4:3',1440,1080]]){
+  select.add(new Option(ratio+' · '+w+' × '+h,w+'x'+h))
+ }
+ label.append(select)
+ document.querySelector('aside').prepend(label)
+}
 $('format').onchange=setFormat
 setFormat()
-let gait=null
+document.querySelector('h1').textContent='Animation studio · Video 2.1'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
