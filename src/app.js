@@ -97,6 +97,69 @@ function duplicate(from,to){
  const copy=$(from).innerHTML.replaceAll('id="','id="B').replaceAll('url(#cut)','url(#Bcut)')
  $(to).innerHTML=copy
 }
+// Share the walking skeleton, with separate heads, expressions and costumes.
+const duos=[['pogo','riff'],['miso','biscuit'],['bao','tango'],['kip','pip'],['mochi','hoot'],['byte','nova']]
+function buildWalkers(){
+ const ink='#28233c',cream='#fff4df'
+ const circle=(x,y,r,color)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'"/>'
+ const oval=(x,y,w,h,color)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+w+'" ry="'+h+'" fill="'+color+'"/>'
+ const path=(d,color)=>'<path d="'+d+'" fill="'+color+'"/>'
+ const pair=shape=>shape+'<g transform="translate(340 0) scale(-1 1)">'+shape+'</g>'
+ const paint=shape=>'<g stroke="none">'+shape+'</g>'
+ const nose=oval(170,155,10,6,ink)
+ const muzzle=paint(oval(170,174,50,29,cream))
+ const ears=(skin,inside)=>pair(circle(103,83,36,skin)+circle(103,83,19,inside))
+ const beak=path('M151 152Q170 140 189 152L170 164Z','#ff9e37')
+ const star=path('M170 213L177 225L192 227L181 237L184 251L170 245L156 251L159 237L148 227L163 225Z',cream)
+ const bow=path('M170 224L144 210Q134 227 144 244L170 232L196 244Q206 226 196 210Z','#ff7867')+circle(170,227,8,'#ffe258')
+ const list=[
+  ['Miso','kitten','#ffb573','#775ad9',pair(path('M79 132L77 41Q78 30 91 38L151 83Z','#ffb573')+paint(path('M88 93L89 54L126 84Z','#ff8188'))),
+   paint(path('M144 74L154 101L164 74L174 107L185 74L196 99L201 77Z','#ce6847')),
+   muzzle+pair(path('M119 166L85 160M118 176L89 183','none')),path('M161 154H179L170 162Z','#f68087'),star],
+  ['Biscuit','spaniel','#ffdc9d','#ef6559',pair(oval(80,120,30,65,'#945647')),
+   paint(oval(206,133,38,44,'#ba734b')),muzzle,oval(170,154,16,10,ink),bow],
+  ['Bao','panda','#fff9ed','#24a28c',ears(ink,'#514761'),'',
+   pair(paint(oval(134,134,29,34,'#39334b'))),nose, bow],
+  ['Tango','tiger','#ff9b3b','#3972cb',ears('#ff9b3b',cream),
+   paint(path('M142 76L152 104L161 75L171 110L182 75L191 101L199 76Z',ink)+pair(path('M79 133L110 142L79 150L105 161L85 170Z',ink))),
+   muzzle, nose,star],
+  ['Kip','tree frog','#87d96e','#057d85',pair(circle(120,91,40,'#87d96e')),
+   paint(oval(170,175,78,32,'#d6f59d')),pair(paint(circle(163,155,3,'#447249'))),'',bow],
+  ['Pip','duckling','#ffe169','#e8658c',path('M145 85Q110 22 170 62Q182 13 190 65Q226 39 201 85Z','#ffe169'),
+   '',oval(170,172,46,22,'#ffa94a'),'',star],
+  ['Mochi','koala','#a5b6cf','#9761d0',pair(circle(90,105,49,'#a5b6cf')+circle(90,105,32,'#ffc1b3')),
+   '',muzzle,oval(170,147,15,18,ink),star],
+  ['Hoot','owl','#b47953','#0e9cae',pair(path('M89 123L71 51L150 86Z','#b47953')),
+   '',pair(circle(134,134,36,cream)),beak,bow],
+  ['Byte','robot','#92dfed','#4264ae',path('M170 78V42','none')+circle(170,37,15,'#ff775f')+pair(oval(77,139,15,30,'#508cb1')),
+   '<rect x="91" y="96" width="158" height="66" rx="28" fill="#303053"/>','', '',path('M172 212L151 236H168L164 255L190 225H174L181 212Z','#ffdd4a')],
+  ['Nova','space sprite','#d6a4ff','#f46997',pair(path('M134 88Q134 50 102 43','none')+circle(102,43,16,'#ffda57')),
+   paint(pair(circle(130,95,7,'#ffecae'))+circle(170,91,10,'#ffecae')),'','',star]
+ ]
+ for(const [name,kind,skin,shirt,crest,detail,face,snout,badge] of list){
+  const id=name.toLowerCase(),svg=$('pogo').cloneNode(true)
+  svg.id=id
+  svg.setAttribute('aria-label',name+' the '+kind)
+  svg.querySelector('[id]').id=id+'Lips'
+  svg.querySelector('g').setAttribute('fill',skin)
+  svg.querySelector('g > circle').remove()
+  for(const el of svg.querySelectorAll('[fill="#15b9ad"]'))el.setAttribute('fill',shirt)
+  const hat=svg.querySelector('.hat'),head=hat.nextElementSibling
+  hat.innerHTML=crest
+  if(id==='byte')head.setAttribute('rx',30)
+  head.insertAdjacentHTML('afterend',detail)
+  const features=svg.querySelector('.features')
+  features.insertAdjacentHTML('afterbegin',face)
+  const blink=features.querySelector('.blink')
+  blink.nextElementSibling.remove()
+  blink.insertAdjacentHTML('afterend',snout)
+  const emblem=svg.querySelector('.bounce > path')
+  emblem.outerHTML=badge
+  $('left').append(svg)
+  $('avatar').add(new Option(name+' the '+kind,id))
+ }
+}
+buildWalkers()
 duplicate('left','right')
 duplicate('cast','second')
 $('second').querySelector('h3').textContent='B　Character'
@@ -112,9 +175,9 @@ function place(){
 for(const id of ['width','cover','color'])$(id).oninput=place
 function switchAvatar(){
  const id=$('avatar').value
- for(const name of ['pogo','riff','fox','pickle','blob','toast','custom'])$(name).style.display=name===id?'block':'none'
+ for(const name of [...duos.flat(),'fox','pickle','blob','toast','custom'])$(name).style.display=name===id?'block':'none'
  $('options').hidden=id!=='custom'
- $(({pogo:'pogoLips',riff:'riffLips',fox:'foxLips',pickle:'pickleLips',blob:'blobLips',toast:'toastLips',custom:'overlay'})[id]).append($('animated'))
+ $(({pogo:'pogoLips',riff:'riffLips',fox:'foxLips',pickle:'pickleLips',blob:'blobLips',toast:'toastLips',custom:'overlay'})[id]||id+'Lips').append($('animated'))
 }
 $('avatar').onchange=switchAvatar
 switchAvatar()
@@ -138,7 +201,7 @@ $('file').onchange=async e=>{
  $('color').value='#ffd09e'
  $('avatar').querySelector('option[value=custom]').disabled=false
  $('avatar').value='custom'
- switchAvatar();place()
+ switchAvatar();place();syncDuo();layout()
 }
 function position(e){
  const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('picture').getScreenCTM().inverse())
@@ -572,7 +635,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.3'
+document.querySelector('h1').textContent='Animation studio · Video 2.4'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -630,6 +693,31 @@ function stride(rig,index){
   rig.querySelectorAll('.arm')[i].setAttribute('transform','rotate('+(-12*side+dx*.81)+' '+(i?225:115)+' 202)')
  })
 }
+const duoLabel=document.createElement('label')
+const duo=document.createElement('select')
+duo.id='duo'
+duoLabel.append('Walking duo ',duo)
+$('walk').closest('label').before(duoLabel)
+$('walk').nextSibling.textContent=' Walk & talk'
+for(const [i,ids] of duos.entries())duo.add(new Option(ids.map(id=>id[0].toUpperCase()+id.slice(1)).join(' & '),i))
+duo.add(new Option('Custom pair','custom'))
+function syncDuo(){
+ const index=duos.findIndex(([a,b])=>a===$('avatar').value&&b===$('Bavatar').value)
+ duo.value=index<0?'custom':String(index)
+ duoLabel.hidden=$('mode').value==='solo'
+}
+duo.onchange=()=>{
+ if(duo.value==='custom')return
+ const chosen=duos[+duo.value]
+ for(const [i,key] of ['avatar','Bavatar'].entries()){
+  $(key).value=chosen[i]
+  $(key).dispatchEvent(new Event('change'))
+ }
+ $('walk').checked=$('motion').checked=true
+ layout()
+}
+for(const id of ['mode','avatar','Bavatar'])$(id).addEventListener('change',syncDuo)
+syncDuo()
 const scenery=document.createElement('select')
 scenery.id='scenery'
 const sceneLabel=document.createElement('label')
