@@ -1,3 +1,4 @@
+import {englishReady,englishSpeech} from './english.mjs'
 import {neural} from './neural.mjs'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
@@ -47,6 +48,7 @@ function styledSpeech(text,rate,style){
 }
 http.createServer(async(req,res)=>{
  try{
+  if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady}));return}
   if(req.url==='/speech' && req.method==='POST'){
    let body=''
    for await(const data of req){body+=data.toString('latin1');if(body.length>4000)throw Error()}
@@ -58,6 +60,11 @@ http.createServer(async(req,res)=>{
    if(language!=='en'){
     const script=text.normalize('NFC').replace(/[।॥]/g,'. ')
     res.end(engine==='classic'?speech(script,Math.round(rate)):neural(script,Math.round(rate),voice,language))
+    return
+   }
+   if(typeof engine==='string'&&engine.startsWith('kokoro-')){
+    try{res.end(await englishSpeech(text,Number(rate),engine.slice(7),voice))}
+    catch(error){console.error(error.message);res.writeHead(503).end()}
     return
    }
    if(styles.has(engine)){res.end(styledSpeech(text,rate,engine));return}
