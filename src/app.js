@@ -572,7 +572,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.2'
+document.querySelector('h1').textContent='Animation studio · Video 2.3'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -630,6 +630,137 @@ function stride(rig,index){
   rig.querySelectorAll('.arm')[i].setAttribute('transform','rotate('+(-12*side+dx*.81)+' '+(i?225:115)+' 202)')
  })
 }
+const scenery=document.createElement('select')
+scenery.id='scenery'
+const sceneLabel=document.createElement('label')
+sceneLabel.append('Walking background ',scenery)
+$('bg').closest('.tools').before(sceneLabel)
+const places=[
+ ['Original park'],
+ ['Sunset beach','ff9985 ffe6ac 56bcc6 ffd9a1 e7ac78'],
+ ['Pine mountains','82ceea fff5d7 6aba91 e7c398 c39573'],
+ ['City lights','30285e e783ac 505584 8786ac 63658b'],
+ ['Cherry blossom lane','b6dcff fff2e7 9bcb9a f6dbcc e7b6ad'],
+ ['Desert canyon','f38c68 ffda91 e8a166 fbd391 eca668'],
+ ['Snow village','769ada fde8dc c0ddfa f2faff cddff5'],
+ ['Meadow windmills','81d3fa fff5bd 99ca62 f9db94 dfb578'],
+ ['Riverside promenade','85c6ee ffdcaf 51aac0 eac6ad c69885'],
+ ['Moon walk','19193e 625d9e 7874a5 b6b3d3 9390b9'],
+ ['Candy land','c0a4fa ffd8e8 82dbbf fff0cd efbbac']
+]
+places.forEach(([name],i)=>scenery.add(new Option(name,i)))
+scenery.onchange=()=>{
+ if(background)$('clear').onclick()
+ layout()
+ drawTrail()
+}
+function drawScene(c,scroll,id){
+ const [sky,haze,field,path,shade]=places[id][1].split(' ').map(v=>'#'+v)
+ const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)}
+ function oval(x,y,w,h,color){
+  c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.fill()
+ }
+ function poly(color,...p){
+  c.fillStyle=color;c.beginPath()
+  for(let i=0;i<p.length;i+=2)c.lineTo(p[i],p[i+1])
+  c.closePath();c.fill()
+ }
+ function repeat(step,speed,draw){
+  for(let x=-scroll*speed%step-step;x<worldWidth+step;x+=step)draw(x)
+ }
+ const wash=c.createLinearGradient(0,0,0,510)
+ wash.addColorStop(0,sky);wash.addColorStop(1,haze)
+ rect(0,0,worldWidth,880,wash)
+ const night=id===3||id===9
+ oval(worldWidth*.79,185,78,78,night?'#fff6d9':'#ffedaa')
+ if(night){
+  repeat(360,.03,x=>{for(let j=0;j<16;j++)oval(x+j*23,30+j*83%288,2+j%2,2+j%2,'#fff6db')})
+ }else repeat(490,.055,x=>{
+  oval(x+95,175,83,21,'#ffffff99');oval(x+88,155,38,32,'#ffffff99')
+ })
+ const pine=(x,y,color)=>{
+  rect(x-8,y-100,16,100,'#825567')
+  for(let i=0;i<3;i++)poly(color,x-78+i*13,y-32-i*58,x,y-170-i*58,x+78-i*13,y-32-i*58)
+ }
+ if([2,6,9].includes(id))repeat(420,.11,x=>{
+  poly(id===9?'#544d80':'#819dbe',x-285,520,x+30,205,x+360,520)
+  if(id!==9)poly('#f3fcff',x-73,308,x+30,205,x+132,303,x+58,280,x+30,301,x-5,279)
+ })
+ if([4,7,10].includes(id))repeat(420,.12,x=>{
+  oval(x,530,320,205,id===10?'#ee98c6':'#75bc98')
+  oval(x+150,532,255,151,id===10?'#ffc3d9':'#b6dd88')
+ })
+ if(id===3||id===8)repeat(560,.13,x=>{
+  for(let j=0;j<5;j++){
+   const left=x+j*112,top=170+(j*87)%174
+   rect(left,top,110,520-top,id===8?'#9196b2':j%2?'#423b72':'#55508a')
+   for(let k=0;k<3;k++)for(let y=top+22;y<485;y+=46)
+    rect(left+15+k*30,y,16,20,(y+k)%3?'#ffffff44':'#ffdf91')
+  }
+ })
+ if(id===5)repeat(600,.12,x=>{
+  poly('#c66c56',x-200,530,x-80,400,x-35,400,x,240,x+160,240,x+175,338,x+250,338,x+317,530)
+  rect(x,240,163,22,'#ec9364')
+ })
+ rect(0,480,worldWidth,400,field)
+ if(id===1||id===8){
+  rect(0,395,worldWidth,173,field)
+  repeat(242,.18,x=>{
+   for(let n=0;n<6;n++)oval(x+n*77%230,413+n*26,30+n*2,3,'#ffffff94')
+   if(id===1)oval(x,564,138,13,'#ffefce')
+  })
+ }
+ repeat(430,.39,x=>{
+  x+=85
+  if(id===1){
+   poly('#97614f',x-15,560,x+13,560,x+46,302,x+27,298)
+   for(let i=-2;i<=2;i++){
+    c.save();c.translate(x+36,305);c.rotate(i*.83)
+    oval(0,-65,26,92,i%2?'#208e83':'#4cb384');c.restore()
+   }
+  }else if(id===2){
+   pine(x+95,512,'#458e7b');pine(x,562,'#286c64')
+  }else if(id===3||id===8){
+   if(id===8){rect(x-215,495,430,12,'#42556f');rect(x+175,495,12,90,'#42556f')}
+   rect(x-7,315,14,265,'#354064')
+   oval(x,310,60,60,'#ffe29b35');oval(x,310,31,31,'#fff1ad')
+   rect(x-29,339,58,10,'#354064')
+  }else if(id===4){
+   rect(x-14,333,28,222,'#855366')
+   for(const [dx,dy,r] of [[0,0,117],[-84,2,83],[80,-9,88],[0,-75,95]])oval(x+dx,305+dy,r,r*.86,dy<-50?'#ffd2de':'#f894ba')
+   for(let i=0;i<12;i++)oval(x+i*47%244-120,257+i*31%104,9,6,'#ffe0e7')
+  }else if(id===5){
+   for(const [dx,y,w,h] of [[-15,328,30,226],[-62,401,22,62],[40,379,22,84],[-62,445,124,23]]){
+    rect(x+dx,y,w,h,'#398876');oval(x+dx+w/2,y,w/2,11,'#398876')
+   }
+  }else if(id===6){
+   rect(x-90,409,181,130,'#a86660')
+   poly('#fffaff',x-120,415,x,303,x+120,415)
+   rect(x-52,445,50,53,'#ffdc8c');rect(x+28,439,40,100,'#684462')
+   pine(x+145,554,'#46728a')
+  }else if(id===7){
+   poly('#fff2d6',x-70,520,x-37,310,x+37,310,x+70,520)
+   poly('#c4534b',x-60,320,x,259,x+60,320)
+   c.save();c.translate(x,331);c.rotate(.62)
+   for(let j=0;j<4;j++){c.rotate(Math.PI/2);poly('#886765',0,0,0,-134,30,-134,11,-22)}
+   oval(0,0,15,15,'#d5734b');c.restore()
+  }else if(id===9){
+   oval(x,531,94,21,'#56547c');oval(x,535,70,11,'#908bbd')
+   oval(x+135,297,63,63,'#f59880');oval(x+135,297,99,13,'#ffd4a6')
+  }else{
+   rect(x-9,295,18,255,'#fff4d8')
+   for(let j=5;j>0;j--)oval(x,310,j*20,j*20,j%2?'#fa668c':'#fff3ed')
+  }
+ })
+ rect(0,585,worldWidth,171,path)
+ rect(0,585,worldWidth,7,'#ffffff60')
+ repeat(190,1,x=>{
+  if([3,8].includes(id))rect(x,585,4,171,shade)
+  else{oval(x,719,22,6,shade);oval(x+104,616,15,5,shade)}
+  oval(x+50,782,10,5,id===4?'#ffb5cc':'#ffffffaa')
+ })
+}
+
 function drawTrail(){
  trail.hidden=!!background||!walking()||!nodes.some(n=>!n.hidden&&Array.from(n.children).some(s=>s.style.display==='block'&&s.querySelector('.stride')))
  if(trail.hidden)return
@@ -643,7 +774,8 @@ function drawTrail(){
   c.beginPath();c.rect(0,0,worldWidth,800);c.clip()
   c.fillStyle='#a8d878';c.fillRect(0,0,worldWidth,800)
   if(worldWidth<800)c.translate(0,-80)
-  drawPark(c,scroll)
+  if(+scenery.value)drawScene(c,scroll,+scenery.value)
+  else drawPark(c,scroll)
   c.restore()
  }
 }
