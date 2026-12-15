@@ -49,10 +49,13 @@ async function runScene(record){
    g.fillRect(x,45-peak,4,peak*2)
   }
  }
- if(record)await beginTake()
+ if(record){
+  lock(true)
+  if(await beginTake())return
+ }
  play()
  }catch(e){finishTake();stop();$('notice').textContent=e.message;$('status').textContent=e.message}
- finally{for(const id of ['engine','Bengine','mode','scriptText','rate'])$(id).disabled=false;loading=false;$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
+ finally{if(record&&!take)lock(false);for(const id of ['engine','Bengine','mode','scriptText','rate'])$(id).disabled=false;loading=false;$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
 }
 $('seek').oninput=e=>{pos=+e.target.value;if(source){stop();play()}}
 function reset(){
@@ -65,6 +68,10 @@ $('rate').oninput=$('scriptText').oninput=reset
 let turns=[]
 reset()
 function frame(now){
+ if(!take?.offline)renderFrame(now)
+ requestAnimationFrame(frame)
+}
+function renderFrame(now){
  const t=now/1000, m=+$('motion').checked
  if(source)pos=Math.min(buffer.duration,ctx.currentTime-start)
  $('leadValue').value=$('lead').value+' ms'
@@ -73,10 +80,15 @@ function frame(now){
  gait=measureGait()
  drawTrail()
  actors.forEach((draw,i)=>draw(t+i*1.2,m,active===i?ms:-1))
+ if(take&&!take.offline&&!take.done){
+  try{
+   paint(take)
+   note.textContent='Recording · '+pos.toFixed(1)+' / '+buffer.duration.toFixed(1)+' s'
+  }catch(error){console.error(error);take.failed=true;stop();finishTake()}
+ }
  if(buffer&&active===undefined)$('status').textContent='Rest'
  $('seek').value=pos
  $('clock').value=pos.toFixed(2)+' / '+(buffer?.duration||0).toFixed(2)+' s'
- requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
 
@@ -264,6 +276,7 @@ $('bg').onchange=async e=>{
  if(background)URL.revokeObjectURL(background)
  background=img.src
  stage.style.backgroundImage='url('+background+')'
+ layout()
  $('clear').hidden=false
 }
 $('clear').onclick=()=>{
@@ -289,6 +302,7 @@ function layout(){
   $(key+'Value').value=percent+'%'+(parseFloat(el.style.width)+.1<(mode==='solo'?74:48)*percent/100?' · fitted':'')
   const point=spot(i)
   const w=el.offsetWidth/(2*stage.clientWidth),h=el.offsetHeight/(2*stage.clientHeight)
+  if(!point.manual)point.y=svg?.querySelector('.stride') && $('walk').checked && $('motion').checked && !background ? .84-.86*h : .51
   point.x=Math.max(w,Math.min(1-w,point.x))
   point.y=Math.max(h,Math.min(1-h,point.y))
   el.style.left=point.x*100+'%'
@@ -309,6 +323,7 @@ nodes.forEach((el,i)=>{
  el.onpointermove=e=>{
   if(!drag||!el.hasPointerCapture(e.pointerId))return
   spot(i).x=drag.startX+(e.clientX-drag.x)/stage.clientWidth
+  spot(i).manual=true
   spot(i).y=drag.startY+(e.clientY-drag.y)/stage.clientHeight
   layout()
  }
@@ -317,11 +332,13 @@ nodes.forEach((el,i)=>{
   if(!e.key.startsWith('Arrow'))return
   e.preventDefault()
   spot(i).x+=.015*((e.key==='ArrowRight')-(e.key==='ArrowLeft'))
+  spot(i).manual=true
   spot(i).y+=.015*((e.key==='ArrowDown')-(e.key==='ArrowUp'))
   layout()
  }
 })
 $('home').onclick=()=>{
+ for(const point of [...spots,single])point.manual=false
  Object.assign(single,{x:.5,y:.5})
  spots.forEach((s,i)=>Object.assign(s,{x:i?.74:.26,y:.51}))
  layout()
@@ -342,61 +359,97 @@ function imageFrom(url){
   img.onload=()=>resolve(img);img.onerror=reject;img.src=url
  })
 }
-async function inlineImage(url){
- const blob=await (await fetch(url)).blob()
- return new Promise((resolve,reject)=>{
-  const reader=new FileReader()
-  reader.onload=()=>resolve(reader.result)
-  reader.onerror=reject
-  reader.readAsDataURL(blob)
- })
+// Reuse each rig's geometry. Read moving parts on the same frame as the preview.
+function compilePart(el,r){
+ const tag=el.localName
+ if(tag==='clipPath')return null
+ const children=Array.from(el.children,e=>compilePart(e,r)).filter(Boolean)
+ const style=getComputedStyle(el)
+ const fill=style.fill,stroke=style.stroke,lineWidth=parseFloat(style.strokeWidth)
+ const cap=style.strokeLinecap,join=style.strokeLinejoin
+ const mask=el.hasAttribute('clip-path')?el.parentNode.querySelector('clipPath path'):null
+ const num=k=>Number(el.getAttribute(k))
+ let oldD,path
+ return c=>{
+  c.save()
+  const list=el.transform.baseVal
+  for(let i=0;i<list.numberOfItems;i++){
+   const m=list.getItem(i).matrix
+   c.transform(m.a,m.b,m.c,m.d,m.e,m.f)
+  }
+  if(mask)c.clip(new Path2D(mask.getAttribute('d')||''))
+  if(tag==='image'){
+   const img=r.images.get(el.href.baseVal)
+   if(img)c.drawImage(img,num('x'),num('y'),num('width'),num('height'))
+  }else if(tag==='path'){
+   const d=el.getAttribute('d')||''
+   if(d!==oldD){oldD=d;path=new Path2D(d)}
+  }else if(tag==='rect'){
+   path=new Path2D()
+   path.roundRect(num('x'),num('y'),num('width'),num('height'),num('rx'))
+  }else if(tag==='circle'||tag==='ellipse'){
+   path=new Path2D()
+   path.ellipse(num('cx'),num('cy'),num('r')||num('rx'),num('r')||num('ry'),0,0,Math.PI*2)
+  }
+  if(path){
+   if(fill!=='none'){c.fillStyle=fill;c.fill(path)}
+   if(stroke!=='none'){
+    c.strokeStyle=stroke;c.lineWidth=lineWidth;c.lineCap=cap;c.lineJoin=join;c.stroke(path)
+   }
+  }
+  for(const draw of children)draw(c)
+  c.restore()
+ }
 }
-async function paint(r){
- if(!trail.hidden)r.terrain.getContext('2d').drawImage(trail,0,0)
+function paint(r){
  const bg=r.bg,c=r.c,w=c.canvas.width,h=c.canvas.height
- const actors=await Promise.all(nodes.filter(n=>!n.hidden).sort((a,b)=>Number(a.style.zIndex)-Number(b.style.zIndex)).map(async n=>{
-  const svg=Array.from(n.children).find(s=>s.style.display!=='none')
-  const copy=svg.cloneNode(true)
-  const box=svg.getBoundingClientRect(),bounds=stage.getBoundingClientRect()
-  const width=box.width*w/stage.clientWidth,height=box.height*h/stage.clientHeight
-  copy.setAttribute('width',Math.round(width))
-  copy.setAttribute('height',Math.round(height))
-  copy.removeAttribute('style')
-  const art=copy.querySelector('image')
-  if(art)art.setAttribute('href',r.images.get(art.getAttribute('href')))
-  const mouth=copy.querySelector('[id$="animated"]')
-  if(mouth)mouth.setAttribute('stroke',svg.id.endsWith('fox')?'#27233e':'#452333')
-  const xml=new XMLSerializer().serializeToString(copy)
-  const img=await imageFrom('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml))
-  return {img,width,height,x:(box.left-bounds.left-stage.clientLeft)*w/stage.clientWidth,y:(box.top-bounds.top-stage.clientTop)*h/stage.clientHeight}
- }))
- c.fillStyle=r.gradient;c.fillRect(0,0,w,h)
- if(bg){
+ if(!trail.hidden)c.drawImage(trail,0,0,w,h)
+ else if(bg){
+  c.fillStyle='white';c.fillRect(0,0,w,h)
   const k=Math.max(w/bg.width,h/bg.height)
   c.drawImage(bg,(w-bg.width*k)/2,(h-bg.height*k)/2,bg.width*k,bg.height*k)
+ }else{c.fillStyle=r.gradient;c.fillRect(0,0,w,h)}
+ const bounds=stage.getBoundingClientRect()
+ for(const {svg,parts} of r.rigs.sort((a,b)=>a.node.style.zIndex-b.node.style.zIndex)){
+  const box=svg.getBoundingClientRect(),view=svg.viewBox.baseVal
+  c.save()
+  c.translate((box.left-bounds.left-stage.clientLeft)*w/stage.clientWidth,(box.top-bounds.top-stage.clientTop)*h/stage.clientHeight)
+  c.scale(box.width*w/stage.clientWidth/view.width,box.height*h/stage.clientHeight/view.height)
+  c.beginPath();c.rect(0,0,view.width,view.height);c.clip()
+  for(const draw of parts)draw(c)
+  c.restore()
  }
- if(!trail.hidden)c.drawImage(r.terrain,0,0,w,h)
- for(const a of actors)c.drawImage(a.img,a.x,a.y,a.width,a.height)
 }
 function finishTake(){
  if(!take||take.done)return
  take.done=true
  $('record').disabled=true
- take.rec.stop()
+ take.rec?.stop()
 }
 async function beginTake(){
  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw Error('Use a recent Chrome or Edge browser to record.')
  note.textContent='Preparing video…'
  const surface=document.createElement('canvas')
- surface.width=1160;surface.height=800
- const c=surface.getContext('2d'),gradient=c.createLinearGradient(0,0,980,980)
+ surface.width=trail.width;surface.height=trail.height
+ const c=surface.getContext('2d'),gradient=c.createLinearGradient(0,0,(surface.width+surface.height)/2,(surface.width+surface.height)/2)
  gradient.addColorStop(0,'#c1f1e7');gradient.addColorStop(1,'#76cecc')
- const r={c,gradient,terrain:trail.cloneNode(false),images:new Map(),bg:background?await imageFrom(background):null}
+ const r={c,gradient,images:new Map(),bg:background?await imageFrom(background):null}
  for(const el of stage.querySelectorAll('image[href]')){
   const url=el.getAttribute('href')
-  r.images.set(url,await inlineImage(url))
+  r.images.set(url,await imageFrom(url))
  }
- await paint(r)
+ await new Promise(requestAnimationFrame)
+ r.rigs=nodes.filter(n=>!n.hidden).map(node=>{
+  const svg=Array.from(node.children).find(s=>s.style.display==='block')
+  return {node,svg,parts:Array.from(svg.children,e=>compilePart(e,r)).filter(Boolean)}
+ })
+ paint(r)
+ const video={codec:'vp8',width:surface.width,height:surface.height,framerate:30,bitrate:5000000,latencyMode:'realtime'}
+ const audio={codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:96000}
+ if(window.VideoEncoder&&window.AudioEncoder&&(await VideoEncoder.isConfigSupported(video)).supported&&(await AudioEncoder.isConfigSupported(audio)).supported){
+  await exportFrames(r,video,audio)
+  return true
+ }
  const sound=ctx.createMediaStreamDestination()
  const stream=surface.captureStream(30)
  stream.addTrack(sound.stream.getAudioTracks()[0])
@@ -413,30 +466,14 @@ async function beginTake(){
   $('record').classList.remove('live')
   $('record').textContent='●　Record scene'
   if(!chunks.length||r.failed){note.textContent='Recording failed. Try again in Chrome.';return}
-  if(saveMovie.href)URL.revokeObjectURL(saveMovie.href)
-  const blob=new Blob(chunks,{type:rec.mimeType})
-  const ext=mimeType.includes('mp4')?'mp4':'webm'
-  saveMovie.href=URL.createObjectURL(blob)
-  saveMovie.download='Chatter-'+Date.now()+'.'+ext
-  saveMovie.textContent='↓ Download '+ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(2)+' MB'
-  saveMovie.hidden=false
-  note.textContent='Recording ready. Save it before recording again or leaving this page.'
+  offerMovie(new Blob(chunks,{type:rec.mimeType}),mimeType.includes('mp4')?'mp4':'webm')
  }
  rec.start(1000)
  take=Object.assign(r,{rec,sound})
  saveMovie.hidden=true
  $('record').classList.add('live')
  $('record').textContent='■　Stop recording'
- async function capture(){
-  if(r.done)return
-  try{
-   await paint(r)
-   if(r.done)return
-   note.textContent='Recording · '+pos.toFixed(1)+' / '+buffer.duration.toFixed(1)+' s'
-   requestAnimationFrame(capture)
-  }catch{r.failed=true;stop();finishTake()}
- }
- requestAnimationFrame(capture)
+
 }
 $('record').onclick=()=>{
  if(take){stop();finishTake()}
@@ -487,14 +524,27 @@ trail.width=1160;trail.height=800
 trail.style.cssText='position:absolute;inset:0;width:100%;height:100%;margin:0;pointer-events:none'
 stage.prepend(trail)
 const walking=()=>$('walk').checked&&$('motion').checked
-const parkSpeed=337
+let worldWidth,parkSpeed
+function setFormat(){
+ const [w,h]=$('format').value.split('x').map(Number)
+ trail.width=w;trail.height=h
+ worldWidth=800*w/h
+ parkSpeed=337*Math.min(1,worldWidth/1160)
+ stage.style.aspectRatio=w+' / '+h
+ stage.style.maxWidth=84*w/h+'vh'
+ stage.style.justifySelf='center'
+ for(const point of [...spots,single])point.manual=false
+ layout()
+}
+$('format').onchange=setFormat
+setFormat()
 let gait=null
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
   if(node.hidden)return 0
   const svg=Array.from(node.children).find(s=>s.style.display==='block'&&s.querySelector('.stride'))
-  return svg?svg.getBoundingClientRect().width/stage.clientWidth*trail.width/340:0
+  return svg?svg.getBoundingClientRect().width/stage.clientWidth*worldWidth/340:0
  })
  const visible=scales.filter(Boolean)
  if(!visible.length)return null
@@ -551,23 +601,115 @@ function drawTrail(){
  if(trail.hidden)return
  const scroll=gait?.scroll||0
  const c=trail.getContext('2d')
+ c.setTransform(trail.height/800,0,0,trail.height/800,0,0)
  const sky=c.createLinearGradient(0,0,0,600)
  sky.addColorStop(0,'#90d9ff');sky.addColorStop(1,'#fff8ca')
- c.fillStyle=sky;c.fillRect(0,0,1160,800)
+ c.fillStyle=sky;c.fillRect(0,0,worldWidth,800)
  function oval(x,y,w,h,color){
   c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.fill()
  }
- oval(940,127,68,68,'#ffdf74')
- for(let x=-300-scroll*25/parkSpeed%440;x<1500;x+=440)oval(x,540,340,210,'#82ccb5')
- c.fillStyle='#a8d878';c.fillRect(0,510,1160,290)
- for(let x=90-scroll*78/parkSpeed%390;x<1360;x+=390){
+ oval(worldWidth*.81,127,68,68,'#ffdf74')
+ for(let x=-300-scroll*25/parkSpeed%440;x<worldWidth+340;x+=440)oval(x,540,340,210,'#82ccb5')
+ c.fillStyle='#a8d878';c.fillRect(0,510,worldWidth,290)
+ for(let x=90-scroll*78/parkSpeed%390;x<worldWidth+200;x+=390){
   c.fillStyle='#906044';c.fillRect(x-12,330,24,218)
   oval(x,305,95,122,'#399d80');oval(x-31,262,70,86,'#60bc78')
   oval(x+28,324,12,12,'#ff9777');oval(x-25,273,12,12,'#ff9777')
  }
- c.fillStyle='#f8ce92';c.fillRect(0,585,1160,171)
- for(let x=-scroll%192;x<1350;x+=192){
+ c.fillStyle='#f8ce92';c.fillRect(0,585,worldWidth,171)
+ for(let x=-scroll%192;x<worldWidth+192;x+=192){
   oval(x,695,32,6,'#eab47b');oval(x+95,622,22,4,'#ffedbb')
   oval(x+72,776,9,7,'#fffdf1');oval(x,562,7,6,'#fff6a2')
  }
 }
+
+for(const id of ['walk','motion','avatar','Bavatar','clear'])$(id).addEventListener(id==='clear'?'click':'change',layout)
+
+function offerMovie(blob,ext){
+  if(saveMovie.href)URL.revokeObjectURL(saveMovie.href)
+  saveMovie.href=URL.createObjectURL(blob)
+  saveMovie.download='Chatter-'+$('format').value+'-'+Date.now()+'.'+ext
+  saveMovie.textContent='↓ Download '+ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(2)+' MB'
+  saveMovie.hidden=false
+  note.textContent='Recording ready. Save it before recording again or leaving this page.'
+}
+// Use the audio timeline as the clock, irrespective of the encoder's speed.
+async function exportFrames(r,video,audio){
+ const fps=30, count=Math.ceil(buffer.duration*fps)
+ const offline=new OfflineAudioContext(1,Math.ceil(buffer.duration*48000),48000)
+ const track=offline.createBufferSource()
+ track.buffer=buffer;track.connect(offline.destination);track.start()
+ const pcm=(await offline.startRendering()).getChannelData(0)
+ const target=new WebMMuxer.ArrayBufferTarget()
+ const mux=new WebMMuxer.Muxer({target,video:{codec:'V_VP8',width:video.width,height:video.height,frameRate:fps},
+  audio:{codec:'A_OPUS',sampleRate:48000,numberOfChannels:1},firstTimestampBehavior:'offset'})
+ let failure
+ const error=e=>{failure=e}
+ const ve=new VideoEncoder({output:(chunk,meta)=>mux.addVideoChunk(chunk,meta),error})
+ const ae=new AudioEncoder({output:(chunk,meta)=>mux.addAudioChunk(chunk,meta),error})
+ take=r;r.offline=true
+ saveMovie.hidden=true
+ $('record').disabled=false
+ $('record').classList.add('live')
+ $('record').textContent='■　Stop export'
+ const startTime=performance.now()
+ try{
+  ve.configure(video);ae.configure(audio)
+  let sample=0
+  for(let i=0;i<count&&!r.done;i++){
+   if(failure)throw failure
+   pos=i/fps
+   renderFrame(startTime+pos*1000)
+   paint(r)
+   const frame=new VideoFrame(r.c.canvas,{timestamp:Math.round(pos*1e6),duration:Math.round(1e6/fps)})
+   ve.encode(frame,{keyFrame:i%60===0});frame.close()
+   const end=Math.min(pcm.length,(i+1)*1600)
+   if(end>sample){
+    const data=new AudioData({format:'f32',sampleRate:48000,numberOfChannels:1,numberOfFrames:end-sample,
+     timestamp:Math.round(sample*1e6/48000),data:pcm.subarray(sample,end)})
+    ae.encode(data);data.close();sample=end
+   }
+   note.textContent='Exporting with sound · '+Math.floor(100*(i+1)/count)+'%'
+   if(i%3===0||ve.encodeQueueSize>4){
+    do{await new Promise(resolve=>setTimeout(resolve,5))}while(!failure&&ve.encodeQueueSize>4)
+   }
+  }
+  $('record').disabled=true
+  await Promise.all([ve.flush(),ae.flush()])
+  if(failure)throw failure
+  mux.finalize()
+  if(!r.done)pos=buffer.duration
+  offerMovie(new Blob([target.buffer],{type:'video/webm'}),'webm')
+ }finally{
+  if(ve.state!=='closed')ve.close()
+  if(ae.state!=='closed')ae.close()
+  take=null
+  $('record').classList.remove('live')
+  $('record').textContent='●　Record scene'
+ }
+}
+
+/* webm-muxer 5.1.4 · https://github.com/Vanilagy/webm-muxer
+MIT License
+
+Copyright (c) 2022 Vanilagy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+"use strict";var WebMMuxer=(()=>{var t=Object.defineProperty,e=Object.getOwnPropertyDescriptor,i=Object.getOwnPropertyNames,s=Object.prototype.hasOwnProperty,a=(t,e,i)=>{if(!e.has(t))throw TypeError("Cannot "+i)},r=(t,e,i)=>(a(t,e,"read from private field"),i?i.call(t):e.get(t)),n=(t,e,i)=>{if(e.has(t))throw TypeError("Cannot add the same private member more than once");e instanceof WeakSet?e.add(t):e.set(t,i)},h=(t,e,i,s)=>(a(t,e,"write to private field"),s?s.call(t,i):e.set(t,i),i),o=(t,e,i)=>(a(t,e,"access private method"),i),d={};((e,i)=>{for(var s in i)t(e,s,{get:i[s],enumerable:!0})})(d,{ArrayBufferTarget:()=>I,FileSystemWritableFileStreamTarget:()=>x,Muxer:()=>We,StreamTarget:()=>B,SubtitleEncoder:()=>$e});var l,u,c,f,w,p,m,b,g,y,k,v,M,E,W,T,S,U=class{constructor(t){this.value=t}},C=class{constructor(t){this.value=t}},A=t=>t<256?1:t<65536?2:t<1<<24?3:t<2**32?4:t<2**40?5:6,L=(t,e,i)=>{let s=0;for(let a=e;a<i;a++){let e=7-(7&a);s<<=1,s|=(t[Math.floor(a/8)]&1<<e)>>e}return s},z=(Symbol("isTarget"),class{}),I=class extends z{constructor(){super(...arguments),this.buffer=null}},B=class extends z{constructor(t){if(super(),this.options=t,"object"!=typeof t)throw new TypeError("StreamTarget requires an options object to be passed to its constructor.");if(t.onData){if("function"!=typeof t.onData)throw new TypeError("options.onData, when provided, must be a function.");if(t.onData.length<2)throw new TypeError("options.onData, when provided, must be a function that takes in at least two arguments (data and position). Ignoring the position argument, which specifies the byte offset at which the data is to be written, can lead to broken outputs.")}if(t.onHeader&&"function"!=typeof t.onHeader)throw new TypeError("options.onHeader, when provided, must be a function.");if(t.onCluster&&"function"!=typeof t.onCluster)throw new TypeError("options.onCluster, when provided, must be a function.");if(void 0!==t.chunked&&"boolean"!=typeof t.chunked)throw new TypeError("options.chunked, when provided, must be a boolean.");if(void 0!==t.chunkSize&&(!Number.isInteger(t.chunkSize)||t.chunkSize<1024))throw new TypeError("options.chunkSize, when provided, must be an integer and not smaller than 1024.")}},x=class extends z{constructor(t,e){if(super(),this.stream=t,this.options=e,!(t instanceof FileSystemWritableFileStream))throw new TypeError("FileSystemWritableFileStreamTarget requires a FileSystemWritableFileStream instance.");if(void 0!==e&&"object"!=typeof e)throw new TypeError("FileSystemWritableFileStreamTarget's options, when provided, must be an object.");if(e&&void 0!==e.chunkSize&&(!Number.isInteger(e.chunkSize)||e.chunkSize<=0))throw new TypeError("options.chunkSize, when provided, must be a positive integer")}},N=class{constructor(){n(this,c),n(this,w),n(this,m),n(this,g),n(this,k),this.pos=0,n(this,l,new Uint8Array(8)),n(this,u,new DataView(r(this,l).buffer)),this.offsets=new WeakMap,this.dataOffsets=new WeakMap}seek(t){this.pos=t}writeEBMLVarInt(t,e=(t=>{if(t<127)return 1;if(t<16383)return 2;if(t<2097151)return 3;if(t<268435455)return 4;if(t<2**35-1)return 5;if(t<2**42-1)return 6;throw new Error("EBML VINT size not supported "+t)})(t)){let i=0;switch(e){case 1:r(this,u).setUint8(i++,128|t);break;case 2:r(this,u).setUint8(i++,64|t>>8),r(this,u).setUint8(i++,t);break;case 3:r(this,u).setUint8(i++,32|t>>16),r(this,u).setUint8(i++,t>>8),r(this,u).setUint8(i++,t);break;case 4:r(this,u).setUint8(i++,16|t>>24),r(this,u).setUint8(i++,t>>16),r(this,u).setUint8(i++,t>>8),r(this,u).setUint8(i++,t);break;case 5:r(this,u).setUint8(i++,8|t/2**32&7),r(this,u).setUint8(i++,t>>24),r(this,u).setUint8(i++,t>>16),r(this,u).setUint8(i++,t>>8),r(this,u).setUint8(i++,t);break;case 6:r(this,u).setUint8(i++,4|t/2**40&3),r(this,u).setUint8(i++,t/2**32|0),r(this,u).setUint8(i++,t>>24),r(this,u).setUint8(i++,t>>16),r(this,u).setUint8(i++,t>>8),r(this,u).setUint8(i++,t);break;default:throw new Error("Bad EBML VINT size "+e)}this.write(r(this,l).subarray(0,i))}writeEBML(t){if(null!==t)if(t instanceof Uint8Array)this.write(t);else if(Array.isArray(t))for(let e of t)this.writeEBML(e);else if(this.offsets.set(t,this.pos),o(this,g,y).call(this,t.id),Array.isArray(t.data)){let e=this.pos,i=-1===t.size?1:t.size??4;-1===t.size?o(this,c,f).call(this,255):this.seek(this.pos+i);let s=this.pos;if(this.dataOffsets.set(t,s),this.writeEBML(t.data),-1!==t.size){let t=this.pos-s,a=this.pos;this.seek(e),this.writeEBMLVarInt(t,i),this.seek(a)}}else if("number"==typeof t.data){let e=t.size??A(t.data);this.writeEBMLVarInt(e),o(this,g,y).call(this,t.data,e)}else"string"==typeof t.data?(this.writeEBMLVarInt(t.data.length),o(this,k,v).call(this,t.data)):t.data instanceof Uint8Array?(this.writeEBMLVarInt(t.data.byteLength,t.size),this.write(t.data)):t.data instanceof U?(this.writeEBMLVarInt(4),o(this,w,p).call(this,t.data.value)):t.data instanceof C&&(this.writeEBMLVarInt(8),o(this,m,b).call(this,t.data.value))}};l=new WeakMap,u=new WeakMap,c=new WeakSet,f=function(t){r(this,u).setUint8(0,t),this.write(r(this,l).subarray(0,1))},w=new WeakSet,p=function(t){r(this,u).setFloat32(0,t,!1),this.write(r(this,l).subarray(0,4))},m=new WeakSet,b=function(t){r(this,u).setFloat64(0,t,!1),this.write(r(this,l))},g=new WeakSet,y=function(t,e=A(t)){let i=0;switch(e){case 6:r(this,u).setUint8(i++,t/2**40|0);case 5:r(this,u).setUint8(i++,t/2**32|0);case 4:r(this,u).setUint8(i++,t>>24);case 3:r(this,u).setUint8(i++,t>>16);case 2:r(this,u).setUint8(i++,t>>8);case 1:r(this,u).setUint8(i++,t);break;default:throw new Error("Bad UINT size "+e)}this.write(r(this,l).subarray(0,i))},k=new WeakSet,v=function(t){this.write(new Uint8Array(t.split("").map(t=>t.charCodeAt(0))))};var V,j,F,R,$=class extends N{constructor(t){super(),n(this,T),n(this,M,void 0),n(this,E,new ArrayBuffer(65536)),n(this,W,new Uint8Array(r(this,E))),h(this,M,t)}write(t){o(this,T,S).call(this,this.pos+t.byteLength),r(this,W).set(t,this.pos),this.pos+=t.byteLength}finalize(){o(this,T,S).call(this,this.pos),r(this,M).buffer=r(this,E).slice(0,this.pos)}};M=new WeakMap,E=new WeakMap,W=new WeakMap,T=new WeakSet,S=function(t){let e=r(this,E).byteLength;for(;e<t;)e*=2;if(e===r(this,E).byteLength)return;let i=new ArrayBuffer(e),s=new Uint8Array(i);s.set(r(this,W),0),h(this,E,i),h(this,W,s)};var O=class extends N{constructor(t){super(),this.target=t,n(this,V,!1),n(this,j,void 0),n(this,F,void 0),n(this,R,void 0)}write(t){if(!r(this,V))return;let e=this.pos;if(e<r(this,F)){if(e+t.byteLength<=r(this,F))return;t=t.subarray(r(this,F)-e),e=0}let i=e+t.byteLength-r(this,F),s=r(this,j).byteLength;for(;s<i;)s*=2;if(s!==r(this,j).byteLength){let t=new Uint8Array(s);t.set(r(this,j),0),h(this,j,t)}r(this,j).set(t,e-r(this,F)),h(this,R,Math.max(r(this,R),e+t.byteLength))}startTrackingWrites(){h(this,V,!0),h(this,j,new Uint8Array(1024)),h(this,F,this.pos),h(this,R,this.pos)}getTrackedWrites(){if(!r(this,V))throw new Error("Can't get tracked writes since nothing was tracked.");let t={data:r(this,j).subarray(0,r(this,R)-r(this,F)),start:r(this,F),end:r(this,R)};return h(this,j,void 0),h(this,V,!1),t}};V=new WeakMap,j=new WeakMap,F=new WeakMap,R=new WeakMap;var D,H,P,q,_,G,J,K,Q,X,Y,Z,tt,et,it=class extends O{constructor(t,e){super(t),n(this,J),n(this,Q),n(this,Y),n(this,tt),n(this,D,[]),n(this,H,0),n(this,P,void 0),n(this,q,void 0),n(this,_,void 0),n(this,G,[]),h(this,P,e),h(this,q,t.options?.chunked??!1),h(this,_,t.options?.chunkSize??16777216)}write(t){super.write(t),r(this,D).push({data:t.slice(),start:this.pos}),this.pos+=t.byteLength}flush(){if(0===r(this,D).length)return;let t=[],e=[...r(this,D)].sort((t,e)=>t.start-e.start);t.push({start:e[0].start,size:e[0].data.byteLength});for(let i=1;i<e.length;i++){let s=t[t.length-1],a=e[i];a.start<=s.start+s.size?s.size=Math.max(s.size,a.start+a.data.byteLength-s.start):t.push({start:a.start,size:a.data.byteLength})}for(let e of t){e.data=new Uint8Array(e.size);for(let t of r(this,D))e.start<=t.start&&t.start<e.start+e.size&&e.data.set(t.data,t.start-e.start);if(r(this,q))o(this,J,K).call(this,e.data,e.start),o(this,tt,et).call(this);else{if(r(this,P)&&e.start<r(this,H))throw new Error("Internal error: Monotonicity violation.");this.target.options.onData?.(e.data,e.start),h(this,H,e.start+e.data.byteLength)}}r(this,D).length=0}finalize(){r(this,q)&&o(this,tt,et).call(this,!0)}};D=new WeakMap,H=new WeakMap,P=new WeakMap,q=new WeakMap,_=new WeakMap,G=new WeakMap,J=new WeakSet,K=function(t,e){let i=r(this,G).findIndex(t=>t.start<=e&&e<t.start+r(this,_));-1===i&&(i=o(this,Y,Z).call(this,e));let s=r(this,G)[i],a=e-s.start,n=t.subarray(0,Math.min(r(this,_)-a,t.byteLength));s.data.set(n,a);let h={start:a,end:a+n.byteLength};if(o(this,Q,X).call(this,s,h),0===s.written[0].start&&s.written[0].end===r(this,_)&&(s.shouldFlush=!0),r(this,G).length>2){for(let t=0;t<r(this,G).length-1;t++)r(this,G)[t].shouldFlush=!0;o(this,tt,et).call(this)}n.byteLength<t.byteLength&&o(this,J,K).call(this,t.subarray(n.byteLength),e+n.byteLength)},Q=new WeakSet,X=function(t,e){let i=0,s=t.written.length-1,a=-1;for(;i<=s;){let r=Math.floor(i+(s-i+1)/2);t.written[r].start<=e.start?(i=r+1,a=r):s=r-1}for(t.written.splice(a+1,0,e),(-1===a||t.written[a].end<e.start)&&a++;a<t.written.length-1&&t.written[a].end>=t.written[a+1].start;)t.written[a].end=Math.max(t.written[a].end,t.written[a+1].end),t.written.splice(a+1,1)},Y=new WeakSet,Z=function(t){let e={start:Math.floor(t/r(this,_))*r(this,_),data:new Uint8Array(r(this,_)),written:[],shouldFlush:!1};return r(this,G).push(e),r(this,G).sort((t,e)=>t.start-e.start),r(this,G).indexOf(e)},tt=new WeakSet,et=function(t=!1){for(let e=0;e<r(this,G).length;e++){let i=r(this,G)[e];if(i.shouldFlush||t){for(let t of i.written){if(r(this,P)&&i.start+t.start<r(this,H))throw new Error("Internal error: Monotonicity violation.");this.target.options.onData?.(i.data.subarray(t.start,t.end),i.start+t.start),h(this,H,i.start+t.end)}r(this,G).splice(e--,1)}}};var st,at,rt,nt,ht,ot,dt,lt,ut,ct,ft,wt,pt,mt,bt,gt,yt,kt,vt,Mt,Et,Wt,Tt,St,Ut,Ct,At,Lt,zt,It,Bt,xt,Nt,Vt,jt,Ft,Rt,$t,Ot,Dt,Ht,Pt,qt,_t,Gt,Jt,Kt,Qt,Xt,Yt,Zt,te,ee,ie,se,ae,re,ne,he,oe,de,le,ue,ce,fe,we,pe,me,be,ge,ye,ke=class extends it{constructor(t,e){super(new B({onData:(e,i)=>t.stream.write({type:"write",data:e,position:i}),chunked:!0,chunkSize:t.options?.chunkSize}),e)}},ve=8192,Me="https://github.com/Vanilagy/webm-muxer",Ee=["strict","offset","permissive"],We=class{constructor(t){n(this,Ct),n(this,Lt),n(this,It),n(this,xt),n(this,Vt),n(this,Ft),n(this,$t),n(this,Dt),n(this,Pt),n(this,_t),n(this,Jt),n(this,Qt),n(this,Yt),n(this,te),n(this,ie),n(this,ae),n(this,ne),n(this,oe),n(this,le),n(this,ce),n(this,we),n(this,me),n(this,ge),n(this,st,void 0),n(this,at,void 0),n(this,rt,void 0),n(this,nt,void 0),n(this,ht,void 0),n(this,ot,void 0),n(this,dt,void 0),n(this,lt,void 0),n(this,ut,void 0),n(this,ct,void 0),n(this,ft,void 0),n(this,wt,void 0),n(this,pt,void 0),n(this,mt,void 0),n(this,bt,0),n(this,gt,[]),n(this,yt,[]),n(this,kt,[]),n(this,vt,void 0),n(this,Mt,void 0),n(this,Et,-1),n(this,Wt,-1),n(this,Tt,-1),n(this,St,void 0),n(this,Ut,!1),o(this,Ct,At).call(this,t),h(this,st,{type:"webm",firstTimestampBehavior:"strict",...t}),this.target=t.target;let e=!!r(this,st).streaming;if(t.target instanceof I)h(this,at,new $(t.target));else if(t.target instanceof B)h(this,at,new it(t.target,e));else{if(!(t.target instanceof x))throw new Error(`Invalid target: ${t.target}`);h(this,at,new ke(t.target,e))}o(this,Lt,zt).call(this)}addVideoChunk(t,e,i){if(!(t instanceof EncodedVideoChunk))throw new TypeError("addVideoChunk's first argument (chunk) must be of type EncodedVideoChunk.");if(e&&"object"!=typeof e)throw new TypeError("addVideoChunk's second argument (meta), when provided, must be an object.");if(void 0!==i&&(!Number.isFinite(i)||i<0))throw new TypeError("addVideoChunk's third argument (timestamp), when provided, must be a non-negative real number.");let s=new Uint8Array(t.byteLength);t.copyTo(s),this.addVideoChunkRaw(s,t.type,i??t.timestamp,e)}addVideoChunkRaw(t,e,i,s){if(!(t instanceof Uint8Array))throw new TypeError("addVideoChunkRaw's first argument (data) must be an instance of Uint8Array.");if("key"!==e&&"delta"!==e)throw new TypeError("addVideoChunkRaw's second argument (type) must be either 'key' or 'delta'.");if(!Number.isFinite(i)||i<0)throw new TypeError("addVideoChunkRaw's third argument (timestamp) must be a non-negative real number.");if(s&&"object"!=typeof s)throw new TypeError("addVideoChunkRaw's fourth argument (meta), when provided, must be an object.");if(o(this,ge,ye).call(this),!r(this,st).video)throw new Error("No video track declared.");void 0===r(this,vt)&&h(this,vt,i),s&&o(this,Yt,Zt).call(this,s);let a=o(this,ae,re).call(this,t,e,i,1);for("V_VP9"===r(this,st).video.codec&&o(this,te,ee).call(this,a),h(this,Et,a.timestamp);r(this,yt).length>0&&r(this,yt)[0].timestamp<=a.timestamp;){let t=r(this,yt).shift();o(this,oe,de).call(this,t,!1)}!r(this,st).audio||a.timestamp<=r(this,Wt)?o(this,oe,de).call(this,a,!0):r(this,gt).push(a),o(this,ie,se).call(this),o(this,Jt,Kt).call(this)}addAudioChunk(t,e,i){if(!(t instanceof EncodedAudioChunk))throw new TypeError("addAudioChunk's first argument (chunk) must be of type EncodedAudioChunk.");if(e&&"object"!=typeof e)throw new TypeError("addAudioChunk's second argument (meta), when provided, must be an object.");if(void 0!==i&&(!Number.isFinite(i)||i<0))throw new TypeError("addAudioChunk's third argument (timestamp), when provided, must be a non-negative real number.");let s=new Uint8Array(t.byteLength);t.copyTo(s),this.addAudioChunkRaw(s,t.type,i??t.timestamp,e)}addAudioChunkRaw(t,e,i,s){if(!(t instanceof Uint8Array))throw new TypeError("addAudioChunkRaw's first argument (data) must be an instance of Uint8Array.");if("key"!==e&&"delta"!==e)throw new TypeError("addAudioChunkRaw's second argument (type) must be either 'key' or 'delta'.");if(!Number.isFinite(i)||i<0)throw new TypeError("addAudioChunkRaw's third argument (timestamp) must be a non-negative real number.");if(s&&"object"!=typeof s)throw new TypeError("addAudioChunkRaw's fourth argument (meta), when provided, must be an object.");if(o(this,ge,ye).call(this),!r(this,st).audio)throw new Error("No audio track declared.");void 0===r(this,Mt)&&h(this,Mt,i),s?.decoderConfig&&(r(this,st).streaming?h(this,ct,o(this,le,ue).call(this,s.decoderConfig.description)):o(this,ce,fe).call(this,r(this,ct),s.decoderConfig.description));let a=o(this,ae,re).call(this,t,e,i,2);for(h(this,Wt,a.timestamp);r(this,gt).length>0&&r(this,gt)[0].timestamp<=a.timestamp;){let t=r(this,gt).shift();o(this,oe,de).call(this,t,!0)}!r(this,st).video||a.timestamp<=r(this,Et)?o(this,oe,de).call(this,a,!r(this,st).video):r(this,yt).push(a),o(this,ie,se).call(this),o(this,Jt,Kt).call(this)}addSubtitleChunk(t,e,i){if("object"!=typeof t||!t)throw new TypeError("addSubtitleChunk's first argument (chunk) must be an object.");if(!(t.body instanceof Uint8Array))throw new TypeError("body must be an instance of Uint8Array.");if(!Number.isFinite(t.timestamp)||t.timestamp<0)throw new TypeError("timestamp must be a non-negative real number.");if(!Number.isFinite(t.duration)||t.duration<0)throw new TypeError("duration must be a non-negative real number.");if(t.additions&&!(t.additions instanceof Uint8Array))throw new TypeError("additions, when present, must be an instance of Uint8Array.");if("object"!=typeof e)throw new TypeError("addSubtitleChunk's second argument (meta) must be an object.");if(o(this,ge,ye).call(this),!r(this,st).subtitles)throw new Error("No subtitle track declared.");e?.decoderConfig&&(r(this,st).streaming?h(this,ft,o(this,le,ue).call(this,e.decoderConfig.description)):o(this,ce,fe).call(this,r(this,ft),e.decoderConfig.description));let s=o(this,ae,re).call(this,t.body,"key",i??t.timestamp,3,t.duration,t.additions);h(this,Tt,s.timestamp),r(this,kt).push(s),o(this,ie,se).call(this),o(this,Jt,Kt).call(this)}finalize(){if(r(this,Ut))throw new Error("Cannot finalize a muxer more than once.");for(;r(this,gt).length>0;)o(this,oe,de).call(this,r(this,gt).shift(),!0);for(;r(this,yt).length>0;)o(this,oe,de).call(this,r(this,yt).shift(),!0);for(;r(this,kt).length>0&&r(this,kt)[0].timestamp<=r(this,bt);)o(this,oe,de).call(this,r(this,kt).shift(),!1);if(r(this,pt)&&o(this,me,be).call(this),r(this,at).writeEBML(r(this,wt)),!r(this,st).streaming){let t=r(this,at).pos,e=r(this,at).pos-r(this,Qt,Xt);r(this,at).seek(r(this,at).offsets.get(r(this,rt))+4),r(this,at).writeEBMLVarInt(e,6),r(this,dt).data=new C(r(this,bt)),r(this,at).seek(r(this,at).offsets.get(r(this,dt))),r(this,at).writeEBML(r(this,dt)),r(this,ht).data[0].data[1].data=r(this,at).offsets.get(r(this,wt))-r(this,Qt,Xt),r(this,ht).data[1].data[1].data=r(this,at).offsets.get(r(this,nt))-r(this,Qt,Xt),r(this,ht).data[2].data[1].data=r(this,at).offsets.get(r(this,ot))-r(this,Qt,Xt),r(this,at).seek(r(this,at).offsets.get(r(this,ht))),r(this,at).writeEBML(r(this,ht)),r(this,at).seek(t)}o(this,Jt,Kt).call(this),r(this,at).finalize(),h(this,Ut,!0)}};st=new WeakMap,at=new WeakMap,rt=new WeakMap,nt=new WeakMap,ht=new WeakMap,ot=new WeakMap,dt=new WeakMap,lt=new WeakMap,ut=new WeakMap,ct=new WeakMap,ft=new WeakMap,wt=new WeakMap,pt=new WeakMap,mt=new WeakMap,bt=new WeakMap,gt=new WeakMap,yt=new WeakMap,kt=new WeakMap,vt=new WeakMap,Mt=new WeakMap,Et=new WeakMap,Wt=new WeakMap,Tt=new WeakMap,St=new WeakMap,Ut=new WeakMap,Ct=new WeakSet,At=function(t){if("object"!=typeof t)throw new TypeError("The muxer requires an options object to be passed to its constructor.");if(!(t.target instanceof z))throw new TypeError("The target must be provided and an instance of Target.");if(t.video){if("string"!=typeof t.video.codec)throw new TypeError(`Invalid video codec: ${t.video.codec}. Must be a string.`);if(!Number.isInteger(t.video.width)||t.video.width<=0)throw new TypeError(`Invalid video width: ${t.video.width}. Must be a positive integer.`);if(!Number.isInteger(t.video.height)||t.video.height<=0)throw new TypeError(`Invalid video height: ${t.video.height}. Must be a positive integer.`);if(void 0!==t.video.frameRate&&(!Number.isFinite(t.video.frameRate)||t.video.frameRate<=0))throw new TypeError(`Invalid video frame rate: ${t.video.frameRate}. Must be a positive number.`);if(void 0!==t.video.alpha&&"boolean"!=typeof t.video.alpha)throw new TypeError(`Invalid video alpha: ${t.video.alpha}. Must be a boolean.`)}if(t.audio){if("string"!=typeof t.audio.codec)throw new TypeError(`Invalid audio codec: ${t.audio.codec}. Must be a string.`);if(!Number.isInteger(t.audio.numberOfChannels)||t.audio.numberOfChannels<=0)throw new TypeError(`Invalid number of audio channels: ${t.audio.numberOfChannels}. Must be a positive integer.`);if(!Number.isInteger(t.audio.sampleRate)||t.audio.sampleRate<=0)throw new TypeError(`Invalid audio sample rate: ${t.audio.sampleRate}. Must be a positive integer.`);if(void 0!==t.audio.bitDepth&&(!Number.isInteger(t.audio.bitDepth)||t.audio.bitDepth<=0))throw new TypeError(`Invalid audio bit depth: ${t.audio.bitDepth}. Must be a positive integer.`)}if(t.subtitles&&"string"!=typeof t.subtitles.codec)throw new TypeError(`Invalid subtitles codec: ${t.subtitles.codec}. Must be a string.`);if(void 0!==t.type&&!["webm","matroska"].includes(t.type))throw new TypeError(`Invalid type: ${t.type}. Must be 'webm' or 'matroska'.`);if(t.firstTimestampBehavior&&!Ee.includes(t.firstTimestampBehavior))throw new TypeError(`Invalid first timestamp behavior: ${t.firstTimestampBehavior}`);if(void 0!==t.streaming&&"boolean"!=typeof t.streaming)throw new TypeError(`Invalid streaming option: ${t.streaming}. Must be a boolean.`)},Lt=new WeakSet,zt=function(){r(this,at)instanceof O&&r(this,at).target.options.onHeader&&r(this,at).startTrackingWrites(),o(this,It,Bt).call(this),r(this,st).streaming||o(this,Ft,Rt).call(this),o(this,$t,Ot).call(this),o(this,xt,Nt).call(this),o(this,Vt,jt).call(this),r(this,st).streaming||(o(this,Dt,Ht).call(this),o(this,Pt,qt).call(this)),o(this,_t,Gt).call(this),o(this,Jt,Kt).call(this)},It=new WeakSet,Bt=function(){let t={id:440786851,data:[{id:17030,data:1},{id:17143,data:1},{id:17138,data:4},{id:17139,data:8},{id:17026,data:r(this,st).type??"webm"},{id:17031,data:2},{id:17029,data:2}]};r(this,at).writeEBML(t)},xt=new WeakSet,Nt=function(){h(this,ut,{id:236,size:4,data:new Uint8Array(ve)}),h(this,ct,{id:236,size:4,data:new Uint8Array(ve)}),h(this,ft,{id:236,size:4,data:new Uint8Array(ve)})},Vt=new WeakSet,jt=function(){h(this,lt,{id:21936,data:[{id:21937,data:2},{id:21946,data:2},{id:21947,data:2},{id:21945,data:0}]})},Ft=new WeakSet,Rt=function(){const t=new Uint8Array([28,83,187,107]),e=new Uint8Array([21,73,169,102]),i=new Uint8Array([22,84,174,107]);h(this,ht,{id:290298740,data:[{id:19899,data:[{id:21419,data:t},{id:21420,size:5,data:0}]},{id:19899,data:[{id:21419,data:e},{id:21420,size:5,data:0}]},{id:19899,data:[{id:21419,data:i},{id:21420,size:5,data:0}]}]})},$t=new WeakSet,Ot=function(){let t={id:17545,data:new C(0)};h(this,dt,t);let e={id:357149030,data:[{id:2807729,data:1e6},{id:19840,data:Me},{id:22337,data:Me},r(this,st).streaming?null:t]};h(this,nt,e)},Dt=new WeakSet,Ht=function(){let t={id:374648427,data:[]};h(this,ot,t),r(this,st).video&&t.data.push({id:174,data:[{id:215,data:1},{id:29637,data:1},{id:131,data:1},{id:134,data:r(this,st).video.codec},r(this,ut),r(this,st).video.frameRate?{id:2352003,data:1e9/r(this,st).video.frameRate}:null,{id:224,data:[{id:176,data:r(this,st).video.width},{id:186,data:r(this,st).video.height},r(this,st).video.alpha?{id:21440,data:1}:null,r(this,lt)]}]}),r(this,st).audio&&(h(this,ct,r(this,st).streaming?r(this,ct)||null:{id:236,size:4,data:new Uint8Array(ve)}),t.data.push({id:174,data:[{id:215,data:2},{id:29637,data:2},{id:131,data:2},{id:134,data:r(this,st).audio.codec},r(this,ct),{id:225,data:[{id:181,data:new U(r(this,st).audio.sampleRate)},{id:159,data:r(this,st).audio.numberOfChannels},r(this,st).audio.bitDepth?{id:25188,data:r(this,st).audio.bitDepth}:null]}]})),r(this,st).subtitles&&t.data.push({id:174,data:[{id:215,data:3},{id:29637,data:3},{id:131,data:17},{id:134,data:r(this,st).subtitles.codec},r(this,ft)]})},Pt=new WeakSet,qt=function(){let t={id:408125543,size:r(this,st).streaming?-1:6,data:[r(this,st).streaming?null:r(this,ht),r(this,nt),r(this,ot)]};if(h(this,rt,t),r(this,at).writeEBML(t),r(this,at)instanceof O&&r(this,at).target.options.onHeader){let{data:t,start:e}=r(this,at).getTrackedWrites();r(this,at).target.options.onHeader(t,e)}},_t=new WeakSet,Gt=function(){h(this,wt,{id:475249515,data:[]})},Jt=new WeakSet,Kt=function(){r(this,at)instanceof it&&r(this,at).flush()},Qt=new WeakSet,Xt=function(){return r(this,at).dataOffsets.get(r(this,rt))},Yt=new WeakSet,Zt=function(t){if(t.decoderConfig){if(t.decoderConfig.colorSpace){let e=t.decoderConfig.colorSpace;if(h(this,St,e),r(this,lt).data=[{id:21937,data:{rgb:1,bt709:1,bt470bg:5,smpte170m:6}[e.matrix]},{id:21946,data:{bt709:1,smpte170m:6,"iec61966-2-1":13}[e.transfer]},{id:21947,data:{bt709:1,bt470bg:5,smpte170m:6}[e.primaries]},{id:21945,data:[1,2][Number(e.fullRange)]}],!r(this,st).streaming){let t=r(this,at).pos;r(this,at).seek(r(this,at).offsets.get(r(this,lt))),r(this,at).writeEBML(r(this,lt)),r(this,at).seek(t)}}t.decoderConfig.description&&(r(this,st).streaming?h(this,ut,o(this,le,ue).call(this,t.decoderConfig.description)):o(this,ce,fe).call(this,r(this,ut),t.decoderConfig.description))}},te=new WeakSet,ee=function(t){if("key"!==t.type)return;if(!r(this,St))return;let e=0;if(2!==L(t.data,0,2))return;e+=2;let i=(L(t.data,e+1,e+2)<<1)+L(t.data,e+0,e+1);e+=2,3===i&&e++;let s=L(t.data,e+0,e+1);if(e++,s)return;let a=L(t.data,e+0,e+1);if(e++,0!==a)return;e+=2;let n=L(t.data,e+0,e+24);if(e+=24,4817730!==n)return;i>=2&&e++;let h={rgb:7,bt709:2,bt470bg:1,smpte170m:3}[r(this,St).matrix];((t,e,i,s)=>{for(let a=e;a<i;a++){let e=Math.floor(a/8),r=t[e],n=7-(7&a);r&=~(1<<n),r|=(s&1<<i-a-1)>>i-a-1<<n,t[e]=r}})(t.data,e+0,e+3,h)},ie=new WeakSet,se=function(){let t=Math.min(r(this,st).video?r(this,Et):1/0,r(this,st).audio?r(this,Wt):1/0),e=r(this,kt);for(;e.length>0&&e[0].timestamp<=t;)o(this,oe,de).call(this,e.shift(),!r(this,st).video&&!r(this,st).audio)},ae=new WeakSet,re=function(t,e,i,s,a,r){return{data:t,additions:r,type:e,timestamp:o(this,ne,he).call(this,i,s),duration:a,trackNumber:s}},ne=new WeakSet,he=function(t,e){let i=r(this,1===e?Et:2===e?Wt:Tt);if(3!==e){let s=r(this,1===e?vt:Mt);if("strict"===r(this,st).firstTimestampBehavior&&-1===i&&0!==t)throw new Error(`The first chunk for your media track must have a timestamp of 0 (received ${t}). Non-zero first timestamps are often caused by directly piping frames or audio data from a MediaStreamTrack into the encoder. Their timestamps are typically relative to the age of the document, which is probably what you want.\n\nIf you want to offset all timestamps of a track such that the first one is zero, set firstTimestampBehavior: 'offset' in the options.\nIf you want to allow non-zero first timestamps, set firstTimestampBehavior: 'permissive'.\n`);"offset"===r(this,st).firstTimestampBehavior&&(t-=s)}if(t<i)throw new Error(`Timestamps must be monotonically increasing (went from ${i} to ${t}).`);if(t<0)throw new Error(`Timestamps must be non-negative (received ${t}).`);return t},oe=new WeakSet,de=function(t,e){r(this,st).streaming&&!r(this,ot)&&(o(this,Dt,Ht).call(this),o(this,Pt,qt).call(this));let i=Math.floor(t.timestamp/1e3),s=i-r(this,mt),a=e&&"key"===t.type&&s>=1e3,n=s>=32768;if((!r(this,pt)||a||n)&&(o(this,we,pe).call(this,i),s=0),s<0)return;let d=new Uint8Array(4),l=new DataView(d.buffer);if(l.setUint8(0,128|t.trackNumber),l.setInt16(1,s,!1),void 0!==t.duration||t.additions){let e=Math.floor(t.duration/1e3),i={id:160,data:[{id:161,data:[d,t.data]},void 0!==t.duration?{id:155,data:e}:null,t.additions?{id:30113,data:t.additions}:null]};r(this,at).writeEBML(i)}else{l.setUint8(3,Number("key"===t.type)<<7);let e={id:163,data:[d,t.data]};r(this,at).writeEBML(e)}h(this,bt,Math.max(r(this,bt),i))},le=new WeakSet,ue=function(t){return{id:25506,size:4,data:new Uint8Array(t)}},ce=new WeakSet,fe=function(t,e){let i=r(this,at).pos;r(this,at).seek(r(this,at).offsets.get(t));let s=6+e.byteLength,a=ve-s;if(a<0){let t=e.byteLength+a;e=e instanceof ArrayBuffer?e.slice(0,t):e.buffer.slice(0,t),a=0}t=[o(this,le,ue).call(this,e),{id:236,size:4,data:new Uint8Array(a)}],r(this,at).writeEBML(t),r(this,at).seek(i)},we=new WeakSet,pe=function(t){r(this,pt)&&o(this,me,be).call(this),r(this,at)instanceof O&&r(this,at).target.options.onCluster&&r(this,at).startTrackingWrites(),h(this,pt,{id:524531317,size:r(this,st).streaming?-1:5,data:[{id:231,data:t}]}),r(this,at).writeEBML(r(this,pt)),h(this,mt,t);let e=r(this,at).offsets.get(r(this,pt))-r(this,Qt,Xt);r(this,wt).data.push({id:187,data:[{id:179,data:t},r(this,st).video?{id:183,data:[{id:247,data:1},{id:241,data:e}]}:null,r(this,st).audio?{id:183,data:[{id:247,data:2},{id:241,data:e}]}:null]})},me=new WeakSet,be=function(){if(!r(this,st).streaming){let t=r(this,at).pos-r(this,at).dataOffsets.get(r(this,pt)),e=r(this,at).pos;r(this,at).seek(r(this,at).offsets.get(r(this,pt))+4),r(this,at).writeEBMLVarInt(t,5),r(this,at).seek(e)}if(r(this,at)instanceof O&&r(this,at).target.options.onCluster){let{data:t,start:e}=r(this,at).getTrackedWrites();r(this,at).target.options.onCluster(t,e,r(this,mt))}},ge=new WeakSet,ye=function(){if(r(this,Ut))throw new Error("Cannot add new video or audio chunks after the file has been finalized.")};var Te,Se,Ue,Ce,Ae,Le,ze,Ie,Be,xe,Ne=/(?:(.+?)\n)?((?:\d{2}:)?\d{2}:\d{2}.\d{3})\s+-->\s+((?:\d{2}:)?\d{2}:\d{2}.\d{3})/g,Ve=/^WEBVTT.*?\n{2}/,je=/(?:(\d{2}):)?(\d{2}):(\d{2}).(\d{3})/,Fe=/<(?:(\d{2}):)?(\d{2}):(\d{2}).(\d{3})>/g,Re=new TextEncoder,$e=class{constructor(t){n(this,Le),n(this,Ie),n(this,Te,void 0),n(this,Se,void 0),n(this,Ue,!1),n(this,Ce,void 0),n(this,Ae,!1),h(this,Te,t)}configure(t){if("webvtt"!==t.codec)throw new Error("Codec must be 'webvtt'.");h(this,Se,t)}encode(t){if(!r(this,Se))throw new Error("Encoder not configured.");let e;if(t=t.replace("\r\n","\n").replace("\r","\n"),Ne.lastIndex=0,!r(this,Ue)){if(!Ve.test(t)){let t=new Error("WebVTT preamble incorrect.");throw r(this,Te).error(t),t}e=Ne.exec(t);let i=t.slice(0,e?.index??t.length).trimEnd();if(!i){let t=new Error("No WebVTT preamble provided.");throw r(this,Te).error(t),t}h(this,Ce,Re.encode(i)),h(this,Ue,!0),e&&(t=t.slice(e.index),Ne.lastIndex=0)}for(;e=Ne.exec(t);){let i=t.slice(0,e.index),s=e[1]||"",a=e.index+e[0].length,n=t.indexOf("\n",a)+1,d=t.slice(a,n).trim(),l=t.indexOf("\n\n",a);-1===l&&(l=t.length);let u=o(this,Le,ze).call(this,e[2]),c=o(this,Le,ze).call(this,e[3])-u,f=t.slice(n,l),w=`${d}\n${s}\n${i}`;Fe.lastIndex=0,f=f.replace(Fe,t=>{let e=o(this,Le,ze).call(this,t.slice(1,-1))-u;return`<${o(this,Ie,Be).call(this,e)}>`}),t=t.slice(l).trimStart(),Ne.lastIndex=0;let p={body:Re.encode(f),additions:""===w.trim()?void 0:Re.encode(w),timestamp:1e3*u,duration:1e3*c},m={};r(this,Ae)||(m.decoderConfig={description:r(this,Ce)},h(this,Ae,!0)),r(this,Te).output(p,m)}}};return Te=new WeakMap,Se=new WeakMap,Ue=new WeakMap,Ce=new WeakMap,Ae=new WeakMap,Le=new WeakSet,ze=function(t){let e=je.exec(t);if(!e)throw new Error("Expected match.");return 36e5*Number(e[1]||"0")+6e4*Number(e[2])+1e3*Number(e[3])+Number(e[4])},Ie=new WeakSet,Be=function(t){let e=Math.floor(t/36e5),i=Math.floor(t%36e5/6e4),s=Math.floor(t%6e4/1e3),a=t%1e3;return e.toString().padStart(2,"0")+":"+i.toString().padStart(2,"0")+":"+s.toString().padStart(2,"0")+"."+a.toString().padStart(3,"0")},xe=d,((a,r,n,h)=>{if(r&&"object"==typeof r||"function"==typeof r)for(let o of i(r))s.call(a,o)||o===n||t(a,o,{get:()=>r[o],enumerable:!(h=e(r,o))||h.enumerable});return a})(t({},"__esModule",{value:!0}),xe)})();"object"==typeof module&&"object"==typeof module.exports&&Object.assign(module.exports,WebMMuxer);

@@ -23,7 +23,7 @@ A: Did you hear about the restaurant on the moon?
 B: Great food, no atmosphere!
 ```
 
-Use Preview voice before playing the scene. Record scene starts at the beginning. Keep the tab visible and download your recording before leaving. Uploaded images and scene edits are session-only.
+Choose Video size before positioning actors. Use Preview voice or Play to listen. Record scene starts at the beginning. In Chrome and Edge with WebCodecs the export preview runs silently at encoding speed. The saved WebM includes speech at normal speed and 30 frames per second. Stop export saves a partial clip. Browsers without VP8 and Opus encoding use real-time capture, which may drop frames. Keep the tab visible and download before leaving. Uploaded images and scene edits are session-only.
 
 ## Implementation and limits
 
@@ -38,3 +38,5 @@ Model weights, recordings, installed dependencies and native libraries are exclu
 ## Walk & Talk
 
 Pogo and Riff walk with the dialogue clock. Enable Walk & talk and Body movement. Uploading a background replaces the scrolling park with a fixed image. This recovery branch reconstructs the walking update from the development session. Install the dependencies and run the model setup above before using neural speech.
+
+The browser bundles webm-muxer 5.1.4 under its MIT license at the end of src/app.js to work offline with the existing server. To check all six export sizes with the server running, install Python Playwright, Chromium and FFmpeg, then run `python tests/video.py`. Set CHROMIUM to the browser executable and STUDIO_URL to the server URL if needed.
