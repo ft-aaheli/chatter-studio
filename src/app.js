@@ -432,7 +432,7 @@ layout()
 let take=null
 const note=$('notice'),saveMovie=$('saveMovie')
 function lock(value){
- for(const el of document.querySelectorAll('aside select,aside input,aside textarea,#play,#seek,#clear'))el.disabled=value
+ for(const el of document.querySelectorAll('aside select,aside input,aside textarea,fieldset button,#play,#seek,#clear'))el.disabled=value
 }
 function imageFrom(url){
  return new Promise((resolve,reject)=>{
@@ -637,7 +637,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.6'
+document.querySelector('h1').textContent='Animation studio · Video 2.7'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -733,10 +733,77 @@ captionControls.innerHTML=`
  </div>`
 $('scriptText').after(captionControls)
 $('showHook').onchange=()=>{$('hookSettings').hidden=!$('showHook').checked}
+const textBoxes=new Map()
+let styleRevision=0
+function stylePanel(id,title,top){
+ const panel=document.createElement('div')
+ panel.style.cssText='padding:10px 12px;background:#f6f5fc;border-radius:12px'
+ const sliders=[['X','Horizontal',0,100,50],['Y','Vertical',0,100,top?0:100],['Scale','Text size',55,180,100],['Alpha','Background opacity',0,100,top?100:92]]
+ for(const [key,label,min,max,value] of sliders){
+  const name=id+key
+  panel.insertAdjacentHTML('beforeend','<label style="margin:3px 0">'+label+' <output id="'+name+'Out">'+value+'%</output><input aria-label="'+title+' '+label+'" type="range" id="'+name+'" min="'+min+'" max="'+max+'" value="'+value+'"></label>')
+ }
+ const colors=[['Ink',top?'Text':'Text A',top?'#241c38':'#ffffff'],...top?[]:[['InkB','Text B','#ffe2a5']],['Bg','Background',top?'#ffde72':'#1a1430']]
+ const row=document.createElement('div')
+ row.style.cssText='display:flex;gap:12px;flex-wrap:wrap'
+ for(const [key,label,value] of colors){
+  row.insertAdjacentHTML('beforeend','<label style="margin:0">'+label+'<input style="display:block;width:48px;height:32px;cursor:pointer" aria-label="'+title+' '+label+'" type="color" id="'+id+key+'" value="'+value+'"></label>')
+ }
+ panel.append(row)
+ const reset=document.createElement('button')
+ reset.type='button';reset.textContent='Reset '+title.toLowerCase()+' style'
+ reset.style.cssText='margin-top:10px;background:white;color:#5544b5;font-size:13px'
+ panel.append(reset)
+ if(top)$('hookSettings').append(panel)
+ else{
+  $('subtitles').closest('label').after(panel)
+  panel.hidden=true
+  $('subtitles').onchange=()=>{panel.hidden=!$('subtitles').checked}
+ }
+ function refresh(){
+  for(const [key] of sliders)$(id+key+'Out').value=$(id+key).value+'%'
+  styleRevision++
+ }
+ panel.oninput=refresh
+ reset.onclick=()=>{
+  for(const input of panel.querySelectorAll('input'))input.value=input.defaultValue
+  refresh()
+ }
+ return refresh
+}
+const refreshStyle={sub:stylePanel('sub','Caption',false),title:stylePanel('title','Hook',true)}
+let movingText
+function stagePoint(e){
+ const b=stage.getBoundingClientRect()
+ return [(e.clientX-b.left-stage.clientLeft)*trail.width/stage.clientWidth,(e.clientY-b.top-stage.clientTop)*trail.height/stage.clientHeight]
+}
+stage.addEventListener('pointerdown',e=>{
+ if(take||loading||e.button!==0||!e.isPrimary)return
+ const [x,y]=stagePoint(e)
+ for(const [id,b] of [...textBoxes].reverse()){
+  if(x<b.x||x>b.x+b.width||y<b.y||y>b.y+b.height)continue
+  e.preventDefault();e.stopPropagation()
+  stage.setPointerCapture(e.pointerId)
+  movingText={id,dx:x-b.x,dy:y-b.y,pointer:e.pointerId}
+  return
+ }
+},true)
+stage.addEventListener('pointermove',e=>{
+ if(!movingText||movingText.pointer!==e.pointerId||take||loading)return
+ const {id,dx,dy}=movingText,b=textBoxes.get(id)
+ if(!b)return
+ const [x,y]=stagePoint(e)
+ $(id+'X').value=100*(x-dx-b.mx)/b.freeX
+ $(id+'Y').value=100*(y-dy-b.my)/b.freeY
+ refreshStyle[id]()
+})
+stage.addEventListener('lostpointercapture',()=>{movingText=null})
+
 const overlayCanvas=document.createElement('canvas')
 overlayCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;margin:0;pointer-events:none;background:transparent;z-index:5'
 overlayCanvas.hidden=true
 stage.append(overlayCanvas)
+stage.style.touchAction='auto'
 const pen=overlayCanvas.getContext('2d')
 let lastOverlay=''
 function textLines(text,size,width){
@@ -756,7 +823,7 @@ function drawTextLayer(){
  const now=pos*1000
  const turn=$('subtitles').checked&&buffer&&turns.find(t=>t.start<=now&&now<t.end)
  const hook=$('showHook').checked&&pos<+$('hookSeconds').value?$('hookText').value.trim():''
- const size=Math.round(unit*.057)
+ const size=Math.round(unit*.057*$('subScale').value/100)
  let caption=''
  if(turn){
   // The speech API gives line boundaries. Estimate phrase times by text length.
@@ -772,9 +839,15 @@ function drawTextLayer(){
    if(offset<0)break
   }
  }
- const key=JSON.stringify([w,h,hook,caption,turn?.who])
+ if(!buffer&&$('subtitles').checked&&!loading){
+  const first=$('scriptText').value.trim().split('\n')[0].replace(/^[AB]\s*[:：]\s*/i,'')
+  caption=textLines(first,size,w*.86)[0]||''
+ }
+ const key=JSON.stringify([w,h,hook,caption,turn?.who,styleRevision])
  if(key===lastOverlay)return
  lastOverlay=key
+ textBoxes.clear()
+ stage.style.touchAction=caption||hook?'none':'auto'
  overlayCanvas.hidden=!(caption||hook)
  if(overlayCanvas.hidden)return
  if(overlayCanvas.width!==w||overlayCanvas.height!==h){
@@ -786,15 +859,21 @@ function drawTextLayer(){
   const pad=unit*.024,line=font*1.36
   const width=Math.min(w*.86,Math.max(...rows.map(s=>pen.measureText(s).width)))+2*pad
   const height=line*rows.length+unit*.018
-  const y=top?h*.035:h*.96-height
-  pen.fillStyle=top?'#ffde72':'rgba(26,20,48,.92)'
-  pen.beginPath();pen.roundRect((w-width)/2,y,width,height,unit*.021);pen.fill()
-  pen.fillStyle=top?'#241c38':turn.who?'#ffe2a5':'#ffffff'
-  rows.forEach((row,i)=>pen.fillText(row,w/2,y+height/2+(i-(rows.length-1)/2)*line,w*.86))
+  const id=top?'title':'sub'
+  const mx=w*.025,my=h*.035
+  const freeX=w-width-2*mx,freeY=h-height-2*my
+  const x=mx+freeX*$(id+'X').value/100,y=my+freeY*$(id+'Y').value/100
+  textBoxes.set(id,{x,y,width,height,freeX,freeY,mx,my})
+  pen.fillStyle=$(id+'Bg').value
+  pen.globalAlpha=$(id+'Alpha').value/100
+  pen.beginPath();pen.roundRect(x,y,width,height,unit*.021);pen.fill()
+  pen.globalAlpha=1
+  pen.fillStyle=$(id+(!top&&turn?.who?'InkB':'Ink')).value
+  rows.forEach((row,i)=>pen.fillText(row,x+width/2,y+height/2+(i-(rows.length-1)/2)*line,w*.86))
  }
  if(hook){
-  let font=Math.round(unit*.062),rows=textLines(hook,font,w*.86)
-  while(rows.length>2&&font>unit*.026)rows=textLines(hook,--font,w*.86)
+  let font=Math.round(unit*.062*$('titleScale').value/100),rows=textLines(hook,font,w*.86)
+  while(rows.length>3&&font>unit*.026)rows=textLines(hook,--font,w*.86)
   card(rows,font,true)
  }
  if(caption)card([caption],size,false)
