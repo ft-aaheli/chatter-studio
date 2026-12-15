@@ -222,7 +222,7 @@ $('mode').onchange=()=>{
  mode=$('mode').value
  $('scriptText').value=scripts[mode]
  stage.classList.toggle('solo',mode==='solo')
- layout()
+ setFormat()
  $('right').hidden=$('second').hidden=mode==='solo'
  $('hint').textContent=mode==='solo'?'Script':'Dialogue · Start each line with A or B and a colon'
  reset()
@@ -289,6 +289,10 @@ $('clear').onclick=()=>{
 const nodes=[$('left'),$('right')]
 const spots=[{x:.26,y:.51},{x:.74,y:.51}]
 const single={x:.5,y:.5}
+function splitView(){
+ const choice=$('framing')?.value
+ return mode==='duet'&&(choice==='split'||(choice==='auto'&&$('format').value==='1080x1920'))
+}
 const spot=i=>mode==='solo'?single:spots[i]
 function layout(){
  nodes.forEach((el,i)=>{
@@ -297,14 +301,27 @@ function layout(){
   const percent=+$(key).value
   const svg=el.querySelector('svg:not([style*="display: none"]):not([style*="display:none"])')
   const box=svg?.viewBox.baseVal
-  const limit=box?98*stage.clientHeight*box.width/(stage.clientWidth*box.height):98
-  el.style.width=Math.min(98,limit,(mode==='solo'?74:48)*percent/100)+'%'
-  $(key+'Value').value=percent+'%'+(parseFloat(el.style.width)+.1<(mode==='solo'?74:48)*percent/100?' · fitted':'')
+  const ratio=stage.clientWidth/stage.clientHeight
+  const split=splitView()
+  const walker=!!svg?.querySelector('.stride')
+  const solo=mode==='solo'
+  const base=solo||split?94:walker?61:50
+  const limit=box?98*stage.clientHeight*box.width/(stage.clientWidth*box.height)/(split?2:1):98
+  const requested=base*percent/100
+  el.style.width=Math.min(98,limit,requested)+'%'
+  $(key+'Value').value=percent+'%'+(parseFloat(el.style.width)+.1<requested?' · fitted':'')
   const point=spot(i)
   const w=el.offsetWidth/(2*stage.clientWidth),h=el.offsetHeight/(2*stage.clientHeight)
-  if(!point.manual)point.y=svg?.querySelector('.stride') && $('walk').checked && $('motion').checked && !background ? .84-.86*h : .51
-  point.x=Math.max(w,Math.min(1-w,point.x))
-  point.y=Math.max(h,Math.min(1-h,point.y))
+  // Allow transparent SVG margins outside the frame, never the visible face.
+  const edge=w*(walker ? .81 : 1)
+  const top=split?i*.5:0,bottom=top+(split ? .5 : 1)
+  if(!point.manual){
+   point.x=solo||split ? .5 : i ? .75 : .25
+   const floor=split ? .86 : ratio<1 ? .74 : .855
+   point.y=walker && $('walk').checked && $('motion').checked && !background ? top+floor*(bottom-top)-.86*h : (top+bottom)/2
+  }
+  point.x=Math.max(edge,Math.min(1-edge,point.x))
+  point.y=Math.max(top+h,Math.min(bottom-h,point.y))
   el.style.left=point.x*100+'%'
   el.style.top=point.y*100+'%'
  })
@@ -528,7 +545,7 @@ let worldWidth,parkSpeed
 function setFormat(){
  const [w,h]=$('format').value.split('x').map(Number)
  trail.width=w;trail.height=h
- worldWidth=800*w/h
+ worldWidth=800*w/h*(splitView()?2:1)
  parkSpeed=337*Math.min(1,worldWidth/1160)
  stage.style.aspectRatio=w+' / '+h
  stage.style.maxWidth=84*w/h+'vh'
@@ -549,9 +566,13 @@ if(!$('format')){
  label.append(select)
  document.querySelector('aside').prepend(label)
 }
-$('format').onchange=setFormat
+$('format').add(new Option('5:4 · 1350 × 1080','1350x1080'))
+const framing=document.createElement('label')
+framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mobile fit</option><option value="pair">Side by side</option><option value="split">Stacked · two panels</option></select>'
+$('format').closest('label').after(framing)
+$('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.1'
+document.querySelector('h1').textContent='Animation studio · Video 2.2'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -614,14 +635,26 @@ function drawTrail(){
  if(trail.hidden)return
  const scroll=gait?.scroll||0
  const c=trail.getContext('2d')
- c.setTransform(trail.height/800,0,0,trail.height/800,0,0)
+ const panels=splitView()?2:1
+ const height=trail.height/panels
+ for(let i=0;i<panels;i++){
+  c.save()
+  c.setTransform(height/800,0,0,height/800,0,i*height)
+  c.beginPath();c.rect(0,0,worldWidth,800);c.clip()
+  c.fillStyle='#a8d878';c.fillRect(0,0,worldWidth,800)
+  if(worldWidth<800)c.translate(0,-80)
+  drawPark(c,scroll)
+  c.restore()
+ }
+}
+function drawPark(c,scroll){
  const sky=c.createLinearGradient(0,0,0,600)
  sky.addColorStop(0,'#90d9ff');sky.addColorStop(1,'#fff8ca')
  c.fillStyle=sky;c.fillRect(0,0,worldWidth,800)
  function oval(x,y,w,h,color){
   c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.fill()
  }
- oval(worldWidth*.81,127,68,68,'#ffdf74')
+ oval(worldWidth*.81,worldWidth<800?175:127,68,68,'#ffdf74')
  for(let x=-300-scroll*25/parkSpeed%440;x<worldWidth+340;x+=440)oval(x,540,340,210,'#82ccb5')
  c.fillStyle='#a8d878';c.fillRect(0,510,worldWidth,290)
  for(let x=90-scroll*78/parkSpeed%390;x<worldWidth+200;x+=390){
