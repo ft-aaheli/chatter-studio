@@ -32,7 +32,7 @@ async function runScene(record){
  $('record').disabled=true
  if(record){stop();pos=0}
  if(source){stop();$('record').disabled=false;return}
- for(const id of ['engine','Bengine','mode','scriptText','rate'])$(id).disabled=true;if(!buffer)$('play').textContent='Generating speech…';loading=true;$('play').disabled=true
+ for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=true;if(!buffer)$('play').textContent='Generating speech…';loading=true;$('play').disabled=true
  try{
  await ctx.resume()
  if(!buffer){
@@ -55,7 +55,7 @@ async function runScene(record){
  }
  play()
  }catch(e){finishTake();stop();$('notice').textContent=e.message;$('status').textContent=e.message}
- finally{if(record&&!take)lock(false);for(const id of ['engine','Bengine','mode','scriptText','rate'])$(id).disabled=false;loading=false;$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
+ finally{if(record&&!take)lock(false);for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=false;loading=false;$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
 }
 $('seek').oninput=e=>{pos=+e.target.value;if(source){stop();play()}}
 function reset(){
@@ -166,6 +166,78 @@ duplicate('cast','second')
 $('second').querySelector('h3').textContent='B　Character'
 $('Bavatar').value='riff'
 $('Bengine').value='warm'
+// Delivery profiles: pace, pitch contour (semitones), gain, turn gap (ms).
+const delivery={
+ neutral:[1,[0,0,0,0],1,250],
+ happy:[1.045,[.25,1.15,.85,.15],1.04,190],
+ excited:[1.09,[.65,1.7,1.05,.45],1.1,145],
+ curious:[.98,[0,.35,-.2,1.55],1,240],
+ surprised:[1.02,[1.7,.7,.2,1.1],1.09,280],
+ sad:[.88,[0,-.35,-.75,-1.25],.81,420],
+ calm:[.94,[.1,-.1,-.22,-.55],.91,315],
+ angry:[1.045,[.45,.95,.15,-.85],1.15,160]
+}
+function direction(text,prefix,line){
+ const tag=text.match(/^\s*\[([^\]]+)\]\s*/)
+ let mood=tag?tag[1].trim().toLowerCase():$(prefix+'emotion').value
+ if(tag)text=text.slice(tag[0].length)
+ if(mood==='auto'){
+  mood=/[!?！？]{2,}/.test(text)?'surprised':/[?？]/.test(text)?'curious':
+   /[!！]/.test(text)?'excited':/…|\.\.\./.test(text)?'calm':'neutral'
+ }
+ if(!Object.hasOwn(delivery,mood))throw Error('Unknown emotion on line '+line+'. Try [happy] or [sad].')
+ if(!text.trim()||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
+ const [pace,curve,gain,gap]=delivery[mood]
+ const strength=+$(prefix+'strength').value/100
+ const scale=x=>1+strength*(x-1)
+ const rate=Math.min(220,Math.max(100,Math.round(+$('rate').value*scale(pace))))
+ return {text,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
+}
+// Map phoneme timestamps through the same continuous playhead used for audio.
+function express(clip,{strength,curve,gain}){
+ const raw=new Int16Array(Uint8Array.from(atob(clip.pcm),c=>c.charCodeAt(0)).buffer)
+ if(!strength||!raw.length)return raw
+ const events=clip.events,ms=1000/clip.rate
+ const out=new Int16Array(Math.ceil(raw.length*1.12))
+ let at=0,j=0,k=0
+ const first=Math.max(0,events[0]?.t||0),last=events.at(-1)?.t||0
+ const span=last-first>150?last-first:raw.length*ms
+ while(at<raw.length){
+  while(k<events.length&&events[k].t<=at*ms)events[k++].t=j*ms
+  const x=Math.max(0,Math.min(1,(at*ms-first)/span))
+  const phase=x*3,i=Math.min(2,Math.floor(phase)),u=phase-i
+  const pitch=curve[i]+(curve[i+1]-curve[i])*u*u*(3-2*u)
+  const a=Math.floor(at),v=raw[a]+((raw[a+1]??raw[a])-raw[a])*(at-a)
+  const volume=1+(gain-1)*(.6+.4*Math.sin(Math.PI*x))
+  out[j++]=Math.max(-32768,Math.min(32767,Math.round(v*volume)))
+  at+=2**(strength*pitch/12)
+ }
+ while(k<events.length)events[k++].t=j*ms
+ return out.subarray(0,j)
+}
+for(const prefix of ['','B']){
+ const label=document.createElement('label')
+ label.textContent='Voice emotion　'
+ const menu=document.createElement('select')
+ menu.id=prefix+'emotion'
+ menu.add(new Option('Auto · punctuation','auto'))
+ for(const name of Object.keys(delivery))menu.add(new Option(name[0].toUpperCase()+name.slice(1),name))
+ label.append(menu)
+ const amount=document.createElement('label')
+ amount.innerHTML='<span>Intensity　<output>70%</output></span><input type="range" min="0" max="100" step="5" value="70">'
+ const slider=amount.querySelector('input')
+ slider.id=prefix+'strength'
+ $(prefix+'listen').before(label,amount)
+ menu.onchange=slider.oninput=()=>{
+  amount.querySelector('output').textContent=slider.value+'%'
+  cancelPreview()
+  reset()
+ }
+}
+const guidance=document.createElement('small')
+guidance.textContent='Override one line with A: [curious] Really? or B: [excited] Yes! Tags stay out of captions. Auto follows punctuation. Neutral keeps the original voice.'
+$('scriptText').after(guidance)
+
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
 let x=300,y=200,iw=400,ih=400
@@ -299,16 +371,17 @@ async function renderDialogue(text){
  events=[];turns=[]
  for(const [i,line] of lines.entries()){
   const match=mode==='solo'?['','A',line]:line.match(/^\s*([AB])\s*[:：]\s*(.+)/i)
-  if(!match||!match[2].trim()||match[2].length>450)throw Error('Check line '+(i+1)+' · Use A: or B: and up to 450 characters.')
+  if(!match||!match[2].trim())throw Error('Check line '+(i+1)+' · Use A: or B: and up to 450 characters.')
   const who=Number(match[1].toUpperCase()==='B')
+  const style=direction(match[2],who?'B':'',i+1)
   const choice=$(who?'Bengine':'engine').value
   const language=choice.match(/^(bn|hi)/)?.[0]||'en'
   const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
   $('play').textContent='Generating '+(i+1)+' of '+lines.length+'…'
-  const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:match[2],language,engine,rate:+$('rate').value})})
+  const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,language,engine,rate:style.rate})})
   if(!response.ok)throw Error('Speech failed on line '+(i+1))
   const data=await response.json()
-  const raw=new Int16Array(Uint8Array.from(atob(data.pcm),c=>c.charCodeAt(0)).buffer)
+  const raw=express(data,style)
   if(!raw.length)throw Error('No speech on line '+(i+1))
   const samples=new Int16Array(Math.round(raw.length*22050/data.rate))
   for(let j=0;j<samples.length;j++){
@@ -316,12 +389,12 @@ async function renderDialogue(text){
    samples[j]=raw[n]+((raw[n+1]??raw[n])-raw[n])*(k-n)
   }
   const start=total/22.05,end=(total+samples.length)/22.05
-  turns.push({who,start,end,text:match[2].trim()})
+  turns.push({who,start,end,text:style.text.trim()})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
   parts.push(samples)
-  total+=samples.length+(i<lines.length-1?5512:0)
+  total+=samples.length+(i<lines.length-1?Math.round(style.gap*22.05):0)
  }
  const result=new Int16Array(total)
  parts.forEach((part,i)=>result.set(part,Math.round(turns[i].start*22.05)))
@@ -584,11 +657,12 @@ for(const prefix of ['','B']){
    const language=choice.match(/^(bn|hi)/)?.[0]||'en'
    const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
    const text={en:'Wait, you walked all that way? I thought you took the bus!',hi:'नमस्ते! आप कैसे हैं?',bn:'নমস্কার! আপনি কেমন আছেন?'}[language]
-   const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text,engine,language,rate:+$('rate').value})})
+   const style=direction(text,prefix,1)
+   const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text,engine,language,rate:style.rate})})
    if(!response.ok)throw Error()
    const clip=await response.json()
    if(token!==previewId)return
-   const data=new Int16Array(Uint8Array.from(atob(clip.pcm),c=>c.charCodeAt(0)).buffer)
+   const data=express(clip,style)
    const audio=ctx.createBuffer(1,data.length,clip.rate)
    audio.copyToChannel(Float32Array.from(data,x=>x/32768),0)
    previewSource=ctx.createBufferSource()
