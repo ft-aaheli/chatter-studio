@@ -401,16 +401,24 @@ async function renderDialogue(text){
  return result
 }
 const stage=document.querySelector('article')
-let background
+let background, uploadedScene, previousScene, uploadVersion=0
 $('bg').onchange=async e=>{
  const file=e.target.files[0]
  if(!file)return
  e.target.value=''
  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12582912)return alert('Choose a PNG, JPEG or WebP up to 12 MB.')
+ const version=++uploadVersion
  const img=new Image()
  img.src=URL.createObjectURL(file)
  try{await img.decode()}catch{URL.revokeObjectURL(img.src);return alert('Invalid image')}
+ if(version!==uploadVersion){URL.revokeObjectURL(img.src);return}
  if(background)URL.revokeObjectURL(background)
+ if(!background){
+  previousScene=scenery.value
+  scenery.add(new Option('Uploaded image · follows walk','upload'))
+ }
+ scenery.value='upload'
+ uploadedScene=img
  background=img.src
  stage.style.backgroundImage='url('+background+')'
  layout()
@@ -419,8 +427,12 @@ $('bg').onchange=async e=>{
 $('clear').onclick=()=>{
  stage.style.backgroundImage=''
  URL.revokeObjectURL(background)
- background=null
+ background=uploadedScene=null
+ uploadVersion++
+ if(scenery.value==='upload')scenery.value=previousScene
+ scenery.querySelector('option[value="upload"]')?.remove()
  $('clear').hidden=true
+ layout()
 }
 
 const nodes=[$('left'),$('right')]
@@ -455,7 +467,7 @@ function layout(){
   if(!point.manual){
    point.x=solo||split ? .5 : i ? .75 : .25
    const floor=split ? .86 : ratio<1 ? .74 : .855
-   point.y=walker && $('walk').checked && $('motion').checked && !background ? top+floor*(bottom-top)-.86*h : (top+bottom)/2
+   point.y=walker && $('walk').checked && $('motion').checked ? top+floor*(bottom-top)-.86*h : (top+bottom)/2
   }
   point.x=Math.max(edge,Math.min(1-edge,point.x))
   point.y=Math.max(top+h,Math.min(bottom-h,point.y))
@@ -973,6 +985,7 @@ const places=[
 ]
 places.forEach(([name],i)=>scenery.add(new Option(name,i)))
 scenery.onchange=()=>{
+ uploadVersion++
  if(background)$('clear').onclick()
  layout()
  drawTrail()
@@ -1084,8 +1097,29 @@ function drawScene(c,scroll,id){
  })
 }
 
+// Alternate mirrored tiles so an arbitrary photo can loop without a hard cut.
+// Use the same ground distance as the feet, including on seek and offline export.
+function drawUpload(c,img,scroll){
+ const scale=Math.max(worldWidth/img.naturalWidth,800/img.naturalHeight)
+ const w=img.naturalWidth*scale,h=img.naturalHeight*scale
+ const px=c.getTransform().a
+ const distance=scroll+(w-worldWidth)/2
+ const tile=Math.floor(distance/w)
+ const left=Math.round((tile*w-distance)*px)/px
+ const width=Math.ceil(w*px)/px
+ c.fillStyle='white'
+ c.fillRect(0,0,worldWidth,800)
+ for(let i=0;i<2;i++){
+  const flip=(tile+i)%2!==0
+  c.save()
+  c.translate(left+(i+Number(flip))*width,(800-h)/2)
+  if(flip)c.scale(-1,1)
+  c.drawImage(img,0,0,width,h)
+  c.restore()
+ }
+}
 function drawTrail(){
- trail.hidden=!!background||!walking()||!nodes.some(n=>!n.hidden&&Array.from(n.children).some(s=>s.style.display==='block'&&s.querySelector('.stride')))
+ trail.hidden=!walking()||!nodes.some(n=>!n.hidden&&Array.from(n.children).some(s=>s.style.display==='block'&&s.querySelector('.stride')))
  if(trail.hidden)return
  const scroll=gait?.scroll||0
  const c=trail.getContext('2d')
@@ -1095,6 +1129,7 @@ function drawTrail(){
   c.save()
   c.setTransform(height/800,0,0,height/800,0,i*height)
   c.beginPath();c.rect(0,0,worldWidth,800);c.clip()
+  if(uploadedScene){drawUpload(c,uploadedScene,scroll);c.restore();continue}
   c.fillStyle='#a8d878';c.fillRect(0,0,worldWidth,800)
   if(worldWidth<800)c.translate(0,-80)
   if(+scenery.value)drawScene(c,scroll,+scenery.value)
