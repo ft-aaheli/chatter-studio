@@ -10,7 +10,7 @@ with sync_playwright() as p:
  spoken=[]
  page.on('request',lambda r:spoken.append(r.post_data_json['text']) if r.url.endswith('/speech') else None)
  page.goto(os.getenv('STUDIO_URL','http://localhost:3000'))
- for id in ['engine','Bengine']:page.select_option('#'+id,'classic')
+ for id in ['engine','Bengine']:page.select_option('#'+id,'neural')
  page.fill('#scriptText','A: [walk] Hello my friend, let us walk.\nB: [stand] [curious] Can we discuss something?\nA: Of course we can.\nB: Let us go together again.')
  page.select_option('[aria-label="Movement line 4"]','walk')
  page.click('#play')

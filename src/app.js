@@ -967,7 +967,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.6 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 3.7 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]

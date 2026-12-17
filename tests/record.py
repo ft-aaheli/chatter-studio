@@ -5,7 +5,7 @@ with sync_playwright() as p:
  t.on('pageerror',lambda e:print(e))
  t.goto('http://localhost:3000')
  t.locator('article').screenshot(path='preview.png')
- for name in ['engine','Bengine']:t.select_option('#'+name,'classic')
+ for name in ['engine','Bengine']:t.select_option('#'+name,'neural')
  t.fill('#scriptText','A: Hello there, how are you?\nB: This is a recording.')
  for i in range(2):
   if i:

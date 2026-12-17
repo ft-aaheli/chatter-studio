@@ -5,7 +5,7 @@ with sync_playwright() as p:
  errors=[]
  t.on('pageerror',lambda e:errors.append(str(e)))
  t.goto('http://localhost:3000')
- for id in ['engine','Bengine']:t.select_option('#'+id,'classic')
+ for id in ['engine','Bengine']:t.select_option('#'+id,'neural')
  t.fill('#scriptText','A: How far did we walk today?\nB: Three miles, and we are still walking!')
  t.click('#record')
  t.wait_for_function("document.querySelector('#status').textContent.startsWith('A')")

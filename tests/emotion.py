@@ -9,7 +9,7 @@ with sync_playwright() as pw:
  requests=[]
  t.on('request',lambda r:requests.append(json.loads(r.post_data)) if r.url.endswith('/speech') else None)
  t.goto('http://127.0.0.1:'+os.getenv('PORT','3000'))
- for key in ['engine','Bengine']:t.select_option('#'+key,'classic')
+ for key in ['engine','Bengine']:t.select_option('#'+key,'neural')
  t.select_option('#Bemotion','sad')
  t.fill('#scriptText','A: [excited] We made it!\nB: We made it.')
  t.click('#play')

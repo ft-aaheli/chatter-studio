@@ -5,7 +5,7 @@ with sync_playwright() as p:
  t.on('pageerror',lambda e:print(e))
  t.goto('http://localhost:3000')
  t.select_option('#mode','solo')
- t.select_option('#engine','classic')
+ t.select_option('#engine','neural')
  t.click('#play')
  t.wait_for_function("!document.querySelector('#play').disabled")
  for i in range(6):

@@ -8,7 +8,7 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as d:
  t.goto(os.getenv('STUDIO_URL','http://127.0.0.1:3000'))
  t.set_default_timeout(150000)
  for key,voice in [('engine','am_michael'),('Bengine','af_heart')]:
-  t.select_option('#'+key,'kokoro-'+voice if os.getenv('NEURAL') else 'classic')
+  t.select_option('#'+key,'kokoro-'+voice if os.getenv('NEURAL') else 'neural')
  t.check('#subtitles')
  t.fill('#scriptText','A: [walk] [happy] [wave] You did it again!\nB: [stand] [angry] Stop that!\nA: [curious] Why?\nB: [walk] [excited] We did it!')
  t.click('#record')

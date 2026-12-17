@@ -7,7 +7,7 @@ with sync_playwright() as pw:
  errors=[]
  t.on('pageerror',lambda e:errors.append(str(e)))
  t.goto('http://127.0.0.1:3000')
- for key in ['engine','Bengine']:t.select_option('#'+key,'classic')
+ for key in ['engine','Bengine']:t.select_option('#'+key,'neural')
  requests=[]
  t.on("request",lambda r:requests.append(r.post_data_json["text"]) if r.url.endswith("/speech") else None)
  sheet=Image.new('RGB',(720,1000))

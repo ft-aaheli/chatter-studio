@@ -8,7 +8,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     page.on('pageerror',lambda error: errors.append(str(error)))
     page.goto(os.getenv('STUDIO_URL','http://127.0.0.1:3000'))
     for key in ['engine','Bengine']:
-        page.select_option('#'+key,'classic')
+        page.select_option('#'+key,'neural')
     page.fill('#scriptText','A: How are you?\nB: Great, let us walk!')
     for size in page.locator('#format option').evaluate_all('opts=>opts.map(o=>o.value)'):
         page.select_option('#format',size)

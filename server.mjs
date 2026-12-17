@@ -1,34 +1,11 @@
 import {englishReady,englishSpeech} from './english.mjs'
 import {neural} from './neural.mjs'
 import {execFileSync} from 'node:child_process'
-import {fileURLToPath} from 'node:url'
-function conversational(text,rate,model){
- const events=[],chunks=[]
- let bytes=0
- for(const {segment} of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)){
-  if(!/[a-z0-9]/i.test(segment))continue
-  const clip=JSON.parse(execFileSync('python3',[fileURLToPath(new URL('voice.py',import.meta.url)),String(rate),model],{input:segment.trim(),maxBuffer:16000000,timeout:5000}))
-  const pcm=Buffer.from(clip.pcm,'base64')
-  for(const e of clip.events)events.push({p:e.p,t:e.t+bytes/32})
-  chunks.push(pcm)
-  bytes+=pcm.length
- }
- return JSON.stringify({rate:16000,events,pcm:Buffer.concat(chunks).toString('base64')})
-}
 import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import init from '@echogarden/espeak-ng-emscripten'
 const voice=new (await init()).eSpeakNGWorker()
 voice.set_voice('en-us')
-function speech(text,rate){
-  voice.set_rate(rate)
-  const events=[], chunks=[]
-  voice.synthesize(text,(samples,marks)=>{
-    if(samples) chunks.push(Buffer.from(samples.slice().buffer))
-    for(const m of marks) if(m.type==='phoneme')events.push({t:m.audio_position,p:m.id})
-  })
-  return JSON.stringify({events,rate:voice.get_samplerate(),pcm:Buffer.concat(chunks).toString('base64')})
-}
 // [vocal tract speed, additional pitch ratio, cadence, presence gain]
 const styles=new Map([
  ['warm',[.855,.89,.97,1]],['deep',[.805,.85,.94,2]],
@@ -56,7 +33,7 @@ http.createServer(async(req,res)=>{
    const {text,rate,engine,language='en',mood='neutral',strength=0}=JSON.parse(Buffer.from(body,'latin1').toString())
    if(typeof text!=='string'||!text.trim()||text.length>450||!(rate>=100&&rate<=220))throw Error()
    res.setHeader('Content-Type','application/json')
-   if(language!=='en'||/^(?:hi|bn|kokoro-h[fm]_)/i.test(engine)){res.writeHead(400).end(JSON.stringify({error:'Only English voices are available'}));return}
+   if(language!=='en'||!(engine==='neural'||styles.has(engine)||/^kokoro-(?:[ab][fm]_[a-z]+|leo|kit|mia|pip)$/.test(engine))){res.writeHead(400).end(JSON.stringify({error:'Choose an available English neural voice'}));return}
    if(voice.set_voice('en-us')!==0)throw Error()
    if(typeof engine==='string'&&engine.startsWith('kokoro-')){
     try{res.end(await englishSpeech(text,Number(rate),engine.slice(7),voice,mood,strength))}
@@ -64,7 +41,7 @@ http.createServer(async(req,res)=>{
     return
    }
    if(styles.has(engine)){res.end(styledSpeech(text,rate,engine));return}
-   res.end((engine==='classic'?speech:['kal','rms','slt','awb'].includes(engine)?(t,r)=>conversational(t,r,engine):neural)(text,Math.round(rate),voice))
+   res.end(neural(text,Math.round(rate),voice))
   }else{
    const file={'/':'index.html','/app.js':'app.js','/style.css':'style.css'}[req.url]
    if(typeof file!=='string'){res.writeHead(404).end();return}

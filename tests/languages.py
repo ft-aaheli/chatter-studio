@@ -10,11 +10,11 @@ with sync_playwright() as p:
  for selector in ['#engine','#Bengine']:
   if pack['ready']:t.wait_for_selector(selector+' option[value="kokoro-am_michael"]',state='attached')
   names=t.locator(selector+' option').evaluate_all('opts=>opts.map(o=>o.value)')
-  assert 'classic' in names and not any(n.startswith(('hi','bn','kokoro-h')) for n in names)
+  assert 'neural' in names and not set(names).intersection({'classic','rms','slt','awb','kal'}) and not any(n.startswith(('hi','bn','kokoro-h')) for n in names)
   print(selector,len(names))
- for lang,engine in [('hi','classic'),('bn','neural'),('en','bnClassic'),('en','hi'),('en','kokoro-hm_omega'),('en','kokoro-hf_alpha'),('en','classic'),('en','kokoro-af_heart' if pack['ready'] else 'classic')]:
+ for lang,engine in [('hi','classic'),('bn','neural'),('en','bnClassic'),('en','hi'),('en','kokoro-hm_omega'),('en','kokoro-hf_alpha'),*[('en',v) for v in ('classic','kal','rms','awb','slt')],('en','kokoro-af_heart' if pack['ready'] else 'neural')]:
   r=t.request.post(url+'/speech',data=dict(language=lang,engine=engine,text='Hello!',rate=155),timeout=180000)
   print(lang,engine,r.status)
-  if lang=='en' and engine in ('classic','kokoro-af_heart'):
+  if lang=='en' and engine in ('neural','kokoro-af_heart'):
    assert r.ok and r.json()['pcm'] and r.json()['events']
   else:assert r.status==400

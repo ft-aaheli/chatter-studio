@@ -5,10 +5,10 @@ with sync_playwright() as p:
  errors=[]
  t.on('pageerror',lambda e:errors.append(str(e)))
  t.goto('http://localhost:3000')
- for voice in ('rms','awb','slt'):
+ for voice in ('neural',):
   d=t.request.post('http://localhost:3000/speech',data=dict(text='An amazing sandwich.',engine=voice,rate=155)).json()
   print(voice,d['rate'],len(d['events']))
-  assert d['rate']==16000 and len(d['events'])>5
+  assert d['rate']==22050 and len(d['events'])>5
  t.fill('#scriptText','A: Hello, Bloop!\nB: Hello, Professor!')
  t.click('#record')
  t.wait_for_selector('#saveMovie',timeout=60000)

@@ -5,7 +5,7 @@ with sync_playwright() as pw:
  errors=[]
  t.on('pageerror',lambda e:errors.append(str(e)))
  t.goto('http://127.0.0.1:3000')
- for key in ['engine','Bengine']:t.select_option('#'+key,'classic')
+ for key in ['engine','Bengine']:t.select_option('#'+key,'neural')
  t.fill('#scriptText','A: [excited] We finally made it to the park!\nB: [sad] Oh no, I forgot our picnic basket.')
  t.click('#play')
  t.wait_for_function("!document.querySelector('#seek').disabled")

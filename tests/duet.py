@@ -6,7 +6,7 @@ with sync_playwright() as p:
  t.on('pageerror',lambda e:print(e))
  t.goto('http://localhost:'+os.getenv('PORT','3000'))
  t.set_default_timeout(7000)
- t.select_option('#engine','classic')
+ t.select_option('#engine','neural')
  t.fill('#scriptText','A: Hello, how are you today?\nB: I am doing very well today.')
  t.click('#play')
  for who in ['A','B']:
