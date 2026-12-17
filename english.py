@@ -11,7 +11,13 @@ for name, a, b, mix in [('leo','am_puck','am_echo',.25), ('kit','am_puck','af_sk
                         ('mia','af_bella','af_sky',.4), ('pip','af_sky','af_heart',.25)]:
     profiles[name] = profiles[a]*(1-mix) + profiles[b]*mix
 
-def symbols(phone, uk):
+def symbols(phone, uk, hindi=False):
+    if hindi:
+        # Preserve vowel length, aspiration, nasalization and retroflex stops.
+        for a,b in [('aɪ','I'),('aʊ','W'),('dz','ʣ'),('dʒ','ʤ'),('eɪ','A'),
+                    ('oʊ','O'),('əʊ','Q'),('ts','ʦ'),('tʃ','ʧ'),('ɔɪ','Y'),('g','ɡ')]:
+            phone=phone.replace(a,b)
+        return phone
     for a,b in [('aɪ','I'),('aʊ','W'),('eɪ','A'),('ɔɪ','Y'),('oʊ','O'),('əʊ','Q'),
                 ('dʒ','ʤ'),('tʃ','ʧ'),('ɚ','əɹ'),('ɐ','ə'),('əl','ᵊl'),('r','ɹ'),('g','ɡ')]:
         phone=phone.replace(a,b)
@@ -54,7 +60,7 @@ def synth(lines, engine, rate, mood='neutral', strength=0):
     for line in lines:
         ids,marks=[],[]
         for phone in line:
-            tokens=[vocab[s] for s in symbols(phone,engine.startswith('b')) if s in vocab]
+            tokens=[vocab[s] for s in symbols(phone,engine.startswith('b'),engine.startswith(('hf_', 'hm_'))) if s in vocab]
             if tokens:
                 if phone!=' ':
                     marks.append((len(ids)+1,'' if phone in '.,!?;:' else phone))

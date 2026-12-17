@@ -1,4 +1,7 @@
 const $=id=>document.getElementById(id)
+const hindiFont=new FontFace('StudioHindi','url(/hindi.woff2)',{weight:'700',unicodeRange:'U+0900-097F,U+A8E0-A8FF'})
+document.fonts.add(hindiFont)
+const fontReady=hindiFont.load().then(()=>{lastOverlay='';return true}).catch(()=>false)
 const ctx=new AudioContext(), canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
 let buffer,events=[],source,start,pos=0,loading=false
 const poses={Rest:[31,0],Closed:[28,0],Teeth:[32,7],Tongue:[29,14],Round:[15,24],Wide:[40,17],Open:[35,38],Hush:[21,13],Neutral:[28,19]}
@@ -6,8 +9,7 @@ function shape(p){
  if(!p)return 'Rest'
  if(/^[pbm]/.test(p))return 'Closed'
  if(/[fvszʋ]/.test(p))return 'Teeth'
- if(/[ʃʒ]/.test(p))return 'Hush'
- if(/[ʃʒ]/.test(p))return 'Hush'
+ if(/[ʃʒʂʧʤɟc]/.test(p))return 'Hush'
  if(/[lθðntdʈɖɳɾɽ]/.test(p))return 'Tongue'
  if(/^[wuʊoɔɹ]/.test(p))return 'Round'
  if(/^[iɪeɛj]/.test(p))return 'Wide'
@@ -35,6 +37,7 @@ async function runScene(record){
  for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=true;if(!buffer)$('play').textContent='Generating speech…';loading=true;renderTrack();$('play').disabled=true
  try{
  await ctx.resume()
+ await fontReady
  if(!buffer){
   const text=$('scriptText').value.trim()
   if(!text)throw Error('Enter some text first.')
@@ -190,7 +193,11 @@ function direction(text,prefix,line){
  const action=(cue||after)?.[1].toLowerCase()
  mood=({excitement:'excited',anger:'angry'})[mood]||mood
  if(mood==='auto'){
-  if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
+  if(/दुखी|माफ़|उदास/.test(text))mood='sad'
+  else if(/गुस्सा|बस करो/.test(text))mood='angry'
+  else if(/वाह|कमाल|शानदार/.test(text))mood='excited'
+  else if(/खुश|शुक्रिया|धन्यवाद/.test(text))mood='happy'
+  else if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
   else if(/\b(furious|angry|stop it|how dare you)\b/i.test(text))mood='angry'
   else if(/\b(oh no|wow|what the|no way)\b/i.test(text))mood='surprised'
   else if(/\b(hooray|finally|we did it)\b/i.test(text))mood='excited'
@@ -294,7 +301,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses Hindi and English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -609,8 +616,8 @@ async function renderDialogue(text){
   const who=Number(match[1].toUpperCase()==='B')
   const style=direction(cleanMotion(match[2]),who?'B':'',i+1)
   const choice=$(who?'Bengine':'engine').value
-  const language=choice.match(/^(bn|hi)/)?.[0]||'en'
-  const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
+  const language=/^kokoro-h[fm]_/.test(choice)?'hi':choice.match(/^(bn|hi)/)?.[0]||'en'
+  const engine=language==='en'||choice.startsWith('kokoro-')?choice:choice.endsWith('Classic')?'classic':'neural'
   $('play').textContent='Generating '+(i+1)+' of '+lines.length+'…'
   const data=await speakLine(style,engine,language,i+1)
   const raw=data.samples
@@ -909,9 +916,9 @@ for(const prefix of ['','B']){
   try{
    await ctx.resume()
    const choice=$(prefix+'engine').value
-   const language=choice.match(/^(bn|hi)/)?.[0]||'en'
-   const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
-   const text={en:'Wait, you walked all that way? I thought you took the bus!',hi:'नमस्ते! आप कैसे हैं?',bn:'নমস্কার! আপনি কেমন আছেন?'}[language]
+   const language=/^kokoro-h[fm]_/.test(choice)?'hi':choice.match(/^(bn|hi)/)?.[0]||'en'
+   const engine=language==='en'||choice.startsWith('kokoro-')?choice:choice.endsWith('Classic')?'classic':'neural'
+   const text={en:'Wait, you walked all that way? I thought you took the bus!',hi:'नमस्ते! आज मौसम कितना अच्छा है। चलो, थोड़ा घूम आते हैं।',bn:'নমস্কার! আপনি কেমন আছেন?'}[language]
    const style=direction(text,prefix,1)
    const clip=await speakLine(style,engine,language,1)
    if(token!==previewId)return
@@ -964,7 +971,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.4.1'
+document.querySelector('h1').textContent='Animation studio · Offline 3.5'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1238,7 +1245,7 @@ stage.style.touchAction='auto'
 const pen=overlayCanvas.getContext('2d')
 let lastOverlay=''
 function textLines(text,size,width){
- pen.font='800 '+size+'px system-ui,sans-serif'
+ pen.font='800 '+size+'px StudioHindi,system-ui,sans-serif'
  const rows=[]
  let line=''
  for(const word of text.trim().split(/\s+/)){
@@ -1285,7 +1292,7 @@ function drawTextLayer(){
   overlayCanvas.width=w;overlayCanvas.height=h
  }else pen.clearRect(0,0,w,h)
  function card(rows,font,top){
-  pen.font='800 '+font+'px system-ui,sans-serif'
+  pen.font='800 '+font+'px StudioHindi,system-ui,sans-serif'
   pen.textAlign='center';pen.textBaseline='middle'
   const pad=unit*.024,line=font*1.36
   const width=Math.min(w*.86,Math.max(...rows.map(s=>pen.measureText(s).width)))+2*pad
@@ -1602,7 +1609,12 @@ async function addEnglishVoices(){
  const pack=await response.json()
  if(!pack.ready)return
  if(pack.nativeProsody)document.querySelector('header small').textContent='● Offline · Kokoro'
+ const hindi=[
+  ['hf_alpha','Alpha · महिला · Female'],['hf_beta','Beta · महिला · Female'],
+  ['hm_omega','Omega · पुरुष · Male'],['hm_psi','Psi · पुरुष · Male']
+ ].filter(([id])=>pack.hindiProfiles?.includes(id))
  const groups=[
+  ...(hindi.length?[['हिन्दी · India · Offline',hindi]]:[]),
   ['English · Men',[['am_michael','Michael · US'],['am_fenrir','Fenrir · US'],['bm_george','George · UK'],['am_puck','Puck · US'],['am_echo','Echo · US']]],
   ['English · Women',[['af_heart','Heart · US'],['af_bella','Bella · US'],['bf_emma','Emma · UK'],['af_sky','Sky · US'],['af_nicole','Nicole · US']]],
   ['English · Youthful cartoons',[['leo','Leo'],['kit','Kit'],['mia','Mia'],['pip','Pip']]]

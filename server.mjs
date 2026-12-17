@@ -1,4 +1,4 @@
-import {englishReady,englishSpeech} from './english.mjs'
+import {englishReady,englishSpeech,hindiProfiles} from './english.mjs'
 import {neural} from './neural.mjs'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
@@ -48,7 +48,8 @@ function styledSpeech(text,rate,style){
 }
 http.createServer(async(req,res)=>{
  try{
-  if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady,nativeProsody:true}));return}
+  if(req.url==='/hindi.woff2'){res.setHeader('Content-Type','font/woff2');res.end(readFileSync(new URL('./src/hindi.woff2',import.meta.url)));return}
+  if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady,nativeProsody:true,hindiProfiles}));return}
   if(req.url==='/speech' && req.method==='POST'){
    let body=''
    for await(const data of req){body+=data.toString('latin1');if(body.length>4000)throw Error()}
@@ -57,7 +58,9 @@ http.createServer(async(req,res)=>{
    res.setHeader('Content-Type','application/json')
    if(!['en','bn','hi'].includes(language))throw Error()
    if(voice.set_voice(language==='en'?'en-us':language)!==0)throw Error()
-   if(language!=='en'){
+   const hindiVoice=typeof engine==='string'&&/^kokoro-h[fm]_/.test(engine)
+   if(hindiVoice&&(language!=='hi'||!hindiProfiles.includes(engine.slice(7)))){res.writeHead(400).end();return}
+   if(language!=='en'&&!hindiVoice){
     const script=text.normalize('NFC').replace(/[।॥]/g,'. ')
     res.end(engine==='classic'?speech(script,Math.round(rate)):neural(script,Math.round(rate),voice,language))
     return
