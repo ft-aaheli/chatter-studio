@@ -170,12 +170,13 @@ $('Bengine').value='warm'
 const delivery={
  neutral:[1,[0,0,0,0],1,250],
  happy:[1.045,[.25,1.15,.85,.15],1.04,190],
- excited:[1.09,[.65,1.7,1.05,.45],1.1,145],
+ excited:[1.09,[.45,2.35,1.1,2.15,.7],1.12,145],
+ laughing:[1.04,[1.45,.4,1.55,.1],1.04,210],
  curious:[.98,[0,.35,-.2,1.55],1,240],
  surprised:[1.02,[1.7,.7,.2,1.1],1.09,280],
  sad:[.88,[0,-.35,-.75,-1.25],.81,420],
  calm:[.94,[.1,-.1,-.22,-.55],.91,315],
- angry:[1.045,[.45,.95,.15,-.85],1.15,160]
+ angry:[1.025,[-.6,1.25,.25,.5,-2.3],1.34,170]
 }
 function direction(text,prefix,line){
  const cue=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
@@ -186,6 +187,7 @@ function direction(text,prefix,line){
  const after=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
  if(after)text=text.slice(after[0].length)
  const action=(cue||after)?.[1].toLowerCase()
+ mood=({laugh:'laughing',laughter:'laughing',excitement:'excited',anger:'angry'})[mood]||mood
  if(mood==='auto'){
   if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
   else if(/\b(furious|angry|stop it|how dare you)\b/i.test(text))mood='angry'
@@ -197,41 +199,125 @@ function direction(text,prefix,line){
    /[!！]/.test(text)?'excited':/…|\.\.\./.test(text)?'calm':'neutral'
  }
  if(!Object.hasOwn(delivery,mood))throw Error('Unknown emotion on line '+line+'. Try [happy] or [sad].')
- if(!text.trim()||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
+ if((!text.trim()&&mood!=='laughing')||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
  const [pace,curve,gain,gap]=delivery[mood]
  const strength=+$(prefix+'strength').value/100
  const scale=x=>1+strength*(x-1)
  const rate=Math.min(220,Math.max(100,Math.round(+$('rate').value*scale(pace))))
  return {text,mood,action,power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
 }
-// Map phoneme timestamps through the same continuous playhead used for audio.
-function express(clip,{strength,curve,gain}){
+// Reset intonation at audible pauses. Estimate syllable accents from the
+// envelope so a long reply can have more than one emphatic word.
+function expressionFrames(raw,rate,mood,curve,gain,strength){
+ const hop=Math.round(rate/100),count=Math.ceil(raw.length/hop)
+ const energy=new Float32Array(count),pitch=new Float32Array(count),volume=new Float32Array(count)
+ let peak=1
+ for(let n=0;n<count;n++){
+  let power=0
+  for(let i=n*hop;i<Math.min(raw.length,(n+1)*hop);i++)power+=raw[i]**2
+  energy[n]=Math.sqrt(power/hop)
+  peak=Math.max(peak,energy[n])
+ }
+ const force=mood==='angry',bright=mood==='excited'||mood==='laughing'
+ const accents=new Float32Array(count)
+ let prev=-20
+ for(let n=1;n<count-1;n++){
+  if(energy[n]<peak*.23||energy[n]<energy[n-1]||energy[n]<energy[n+1]||n-prev<17)continue
+  prev=n
+  for(let j=Math.max(0,n-10);j<Math.min(count,n+13);j++)
+   accents[j]=Math.max(accents[j],Math.exp(-(((j-n)/6)**2))*Math.sqrt(energy[n]/peak))
+ }
+ let start=0,quiet=0
+ function phrase(end){
+  for(let n=start;n<end;n++){
+   const x=(n-start)/Math.max(1,end-start-1),f=x*(curve.length-1)
+   const i=Math.min(curve.length-2,Math.floor(f)),u=f-i
+   const contour=curve[i]+(curve[i+1]-curve[i])*u*u*(3-2*u)
+   const emphasis=accents[n]
+   pitch[n]=strength*(contour+emphasis*(bright?1.25:force?.85:.28))
+   volume[n]=1+(gain-1)*(.7+.3*Math.sin(Math.PI*x))+strength*emphasis*(force?.27:bright?.13:.025)
+  }
+  start=end
+ }
+ for(let n=0;n<count;n++){
+  quiet=energy[n]<peak*.028?quiet+1:0
+  if(quiet===12&&n-start>26)phrase(n-5)
+ }
+ phrase(count)
+ return {pitch,volume,hop}
+}
+function express(clip,{strength,curve,gain,mood}){
  const raw=new Int16Array(Uint8Array.from(atob(clip.pcm),c=>c.charCodeAt(0)).buffer)
  if(!strength||!raw.length)return raw
  const events=clip.events,ms=1000/clip.rate
- const out=new Int16Array(Math.ceil(raw.length*1.12))
- let at=0,j=0,k=0
- const first=Math.max(0,events[0]?.t||0),last=events.at(-1)?.t||0
- const span=last-first>150?last-first:raw.length*ms
+ const {pitch,volume,hop}=expressionFrames(raw,clip.rate,mood,curve,gain,strength)
+ const out=new Int16Array(Math.ceil(raw.length*1.25))
+ let at=0,j=0,k=0,low=0
+ const presence=strength*(mood==='angry'?.44:mood==='excited'?.19:0)
  while(at<raw.length){
   while(k<events.length&&events[k].t<=at*ms)events[k++].t=j*ms
-  const x=Math.max(0,Math.min(1,(at*ms-first)/span))
-  const phase=x*3,i=Math.min(2,Math.floor(phase)),u=phase-i
-  const pitch=curve[i]+(curve[i+1]-curve[i])*u*u*(3-2*u)
+  const f=at/hop,i=Math.floor(f),next=Math.min(i+1,pitch.length-1),u=f-i
   const a=Math.floor(at),v=raw[a]+((raw[a+1]??raw[a])-raw[a])*(at-a)
-  const volume=1+(gain-1)*(.6+.4*Math.sin(Math.PI*x))
-  out[j++]=Math.max(-32768,Math.min(32767,Math.round(v*volume)))
-  at+=2**(strength*pitch/12)
+  low+=.32*(v-low)
+  const sample=(v+presence*(v-low))*(volume[i]+u*(volume[next]-volume[i]))
+  const mag=Math.abs(sample)
+  out[j++]=Math.round(mag<23000?sample:Math.sign(sample)*(23000+9400*Math.tanh((mag-23000)/9400)))
+  at+=2**((pitch[i]+u*(pitch[next]-pitch[i]))/12)
  }
  while(k<events.length)events[k++].t=j*ms
  return out.subarray(0,j)
+}
+// Make a brief voiced chuckle from the selected speaker's aspirated vowel.
+// Each pulse has a separate breath, pitch fall, decay and mouth event.
+function chuckle(clip,power){
+ const rate=clip.rate,raw=new Int16Array(Uint8Array.from(atob(clip.pcm),c=>c.charCodeAt(0)).buffer)
+ let peak=0
+ for(const v of raw)peak=Math.max(peak,Math.abs(v))
+ if(!peak)throw Error('Silent laugh sample')
+ const first=raw.findIndex(v=>Math.abs(v)>peak*.025)
+ const last=raw.findLastIndex(v=>Math.abs(v)>peak*.045)
+ const start=Math.max(0,first-Math.round(rate*.015))
+ const length=Math.min(last-start+1,Math.round(.26*rate))
+ const pcm=[],events=[]
+ for(const [speed,level,gap] of [[1.1,.87,32],[1.03,1,46],[.96,.69,115]]){
+  const begin=pcm.length
+  events.push({p:'h',t:begin*1000/rate})
+  for(let pos=0;pos<length-1;){
+   const x=pos/length,i=Math.floor(pos)
+   const sample=raw[start+i]+(raw[start+i+1]-raw[start+i])*(pos-i)
+   const env=Math.min(1,x*19,(1-x)*4)*(1-.36*x)
+   pcm.push(Math.round(sample*level*env*(.72+.28*power)))
+   pos+=speed*(1+power*(.26-.31*x))
+  }
+  events.push({p:'a',t:(begin+.26*(pcm.length-begin))*1000/rate},{p:'',t:pcm.length*1000/rate})
+  for(let j=0;j<gap*rate/1000;j++)pcm.push(0)
+ }
+ return {samples:Int16Array.from(pcm),rate,events}
+}
+async function speakLine(style,engine,language,line){
+ async function fetchSpeech(text,rate){
+  const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text,engine,language,rate})})
+  if(!response.ok)throw Error('Speech failed on line '+line)
+  return response.json()
+ }
+ const laugh=style.mood==='laughing'?chuckle(await fetchSpeech({en:'Ha!',hi:'हा!',bn:'হা!'}[language],198),style.power):null
+ if(!style.text.trim())return {...laugh,lead:laugh.samples.length*1000/laugh.rate}
+ const clip=await fetchSpeech(style.text,style.rate)
+ const samples=express(clip,style)
+ if(!laugh)return {samples,rate:clip.rate,events:clip.events,lead:0}
+ if(laugh.rate!==clip.rate)throw Error('Voice rate changed on line '+line)
+ const lead=1000*laugh.samples.length/clip.rate
+ const combined=new Int16Array(laugh.samples.length+samples.length)
+ combined.set(laugh.samples)
+ combined.set(samples,laugh.samples.length)
+ return {samples:combined,rate:clip.rate,lead,events:[...laugh.events,...clip.events.map(e=>({...e,t:e.t+lead}))]}
 }
 for(const prefix of ['','B']){
  const label=document.createElement('label')
  label.textContent='Voice emotion　'
  const menu=document.createElement('select')
  menu.id=prefix+'emotion'
- menu.add(new Option('Auto · punctuation','auto'))
+ menu.add(new Option('Auto · words & punctuation','auto'))
  for(const name of Object.keys(delivery))menu.add(new Option(name[0].toUpperCase()+name.slice(1),name))
  label.append(menu)
  const amount=document.createElement('label')
@@ -246,7 +332,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Override one line with A: [curious] Really? or B: [excited] Yes! Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [laughing] Really? or B: [angry] Stop! Use [laugh] alone for a chuckle. Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -563,10 +649,8 @@ async function renderDialogue(text){
   const language=choice.match(/^(bn|hi)/)?.[0]||'en'
   const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
   $('play').textContent='Generating '+(i+1)+' of '+lines.length+'…'
-  const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,language,engine,rate:style.rate})})
-  if(!response.ok)throw Error('Speech failed on line '+(i+1))
-  const data=await response.json()
-  const raw=express(data,style)
+  const data=await speakLine(style,engine,language,i+1)
+  const raw=data.samples
   if(!raw.length)throw Error('No speech on line '+(i+1))
   const samples=new Int16Array(Math.round(raw.length*22050/data.rate))
   for(let j=0;j<samples.length;j++){
@@ -585,7 +669,7 @@ async function renderDialogue(text){
    }
    if(best&&(!beats.length||peak/22.05-beats.at(-1)>500))beats.push(peak/22.05)
   }
-  turns.push({who,start,end,text:style.text.trim(),mood:style.mood,action:style.action,power:style.power,beats})
+  turns.push({who,start,end,text:style.text.trim(),speechStart:start+data.lead,mood:style.mood==='laughing'?'happy':style.mood,action:style.action,power:style.power,beats})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -866,11 +950,9 @@ for(const prefix of ['','B']){
    const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
    const text={en:'Wait, you walked all that way? I thought you took the bus!',hi:'नमस्ते! आप कैसे हैं?',bn:'নমস্কার! আপনি কেমন আছেন?'}[language]
    const style=direction(text,prefix,1)
-   const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text,engine,language,rate:style.rate})})
-   if(!response.ok)throw Error()
-   const clip=await response.json()
+   const clip=await speakLine(style,engine,language,1)
    if(token!==previewId)return
-   const data=express(clip,style)
+   const data=clip.samples
    const audio=ctx.createBuffer(1,data.length,clip.rate)
    audio.copyToChannel(Float32Array.from(data,x=>x/32768),0)
    previewSource=ctx.createBufferSource()
@@ -919,7 +1001,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Expressive 3.1'
+document.querySelector('h1').textContent='Animation studio · Expressive 3.2'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -1104,7 +1186,7 @@ function textLines(text,size,width){
 function drawTextLayer(){
  const w=trail.width,h=trail.height,unit=Math.min(w,h)
  const now=pos*1000
- const turn=$('subtitles').checked&&buffer&&turns.find(t=>t.start<=now&&now<t.end)
+ const turn=$('subtitles').checked&&buffer&&turns.find(t=>t.speechStart<=now&&now<t.end&&t.text)
  const hook=$('showHook').checked&&pos<+$('hookSeconds').value?$('hookText').value.trim():''
  const size=Math.round(unit*.057*$('subScale').value/100)
  let caption=''
@@ -1115,7 +1197,7 @@ function drawTextLayer(){
    turn.rows=textLines(turn.text,size,w*.86)
    turn.weight=turn.rows.reduce((n,row)=>n+row.length,0)
   }
-  let offset=turn.weight*(now-turn.start)/(turn.end-turn.start)
+  let offset=turn.weight*(now-turn.speechStart)/(turn.end-turn.speechStart)
   for(const row of turn.rows){
    caption=row
    offset-=row.length
@@ -1124,7 +1206,7 @@ function drawTextLayer(){
  }
  if(!buffer&&$('subtitles').checked&&!loading){
   const first=$('scriptText').value.trim().split('\n')[0].replace(/^[AB]\s*[:：]\s*/i,'')
-  caption=textLines(first,size,w*.86)[0]||''
+  caption=textLines(first.replace(/^(?:\[[^\]]+\]\s*)+/,''),size,w*.86)[0]||''
  }
  const key=JSON.stringify([w,h,hook,caption,turn?.who,styleRevision])
  if(key===lastOverlay)return
