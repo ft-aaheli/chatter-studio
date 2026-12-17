@@ -178,9 +178,14 @@ const delivery={
  angry:[1.045,[.45,.95,.15,-.85],1.15,160]
 }
 function direction(text,prefix,line){
+ const cue=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
+ if(cue)text=text.slice(cue[0].length)
  const tag=text.match(/^\s*\[([^\]]+)\]\s*/)
  let mood=tag?tag[1].trim().toLowerCase():$(prefix+'emotion').value
  if(tag)text=text.slice(tag[0].length)
+ const after=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
+ if(after)text=text.slice(after[0].length)
+ const action=(cue||after)?.[1].toLowerCase()
  if(mood==='auto'){
   if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
   else if(/\b(furious|angry|stop it|how dare you)\b/i.test(text))mood='angry'
@@ -197,7 +202,7 @@ function direction(text,prefix,line){
  const strength=+$(prefix+'strength').value/100
  const scale=x=>1+strength*(x-1)
  const rate=Math.min(220,Math.max(100,Math.round(+$('rate').value*scale(pace))))
- return {text,mood,power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
+ return {text,mood,action,power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
 }
 // Map phoneme timestamps through the same continuous playhead used for audio.
 function express(clip,{strength,curve,gain}){
@@ -241,7 +246,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Override one line with A: [curious] Really? or B: [excited] Yes! Tags stay out of captions. Auto uses English cues and punctuation. Neutral keeps the original voice.'
+guidance.textContent='Override one line with A: [curious] Really? or B: [excited] Yes! Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -269,8 +274,13 @@ for(const leg of document.querySelectorAll('article .bounce > .hat')){
  head.querySelector('.features').insertAdjacentHTML('beforeend','<path class="brows" stroke="#28233c" stroke-width="7" stroke-linecap="round" fill="none"/><path class="expression" stroke="#28233c" stroke-width="7" stroke-linecap="round" fill="none"/>')
  for(const arm of parent.querySelectorAll('.arm')){
   const sleeve=arm.querySelector('rect'),color=sleeve.getAttribute('fill')
-  sleeve.outerHTML='<path stroke="#28233c" stroke-width="31" fill="none" stroke-linejoin="round" stroke-linecap="round"/><path stroke="'+color+'" stroke-width="20" fill="none" stroke-linejoin="round" stroke-linecap="round"/>'
-  arm.querySelector('circle').setAttribute('r',17)
+  const skin=parent.parentNode.getAttribute('fill')
+  arm.innerHTML=`<path class="upper" stroke="#28233c" stroke-width="31" fill="none"/>
+   <path class="upper" stroke="${color}" stroke-width="21" fill="none"/>
+   <path class="lower" stroke="#28233c" stroke-width="24" fill="none"/>
+   <path class="lower" stroke="${skin}" stroke-width="15" fill="none"/>
+   <circle r="7" stroke="none"/>
+   <g class="palm"><path stroke-width="4.5"/><path stroke-width="3" fill="none"/></g>`
   parent.append(arm)
  }
 }
@@ -305,7 +315,7 @@ function performancePose(index){
  const yes=/\b(yes|exactly|absolutely|sure)\b/i.test(line.text)
  const shake=speaking&&no?7*Math.sin(elapsed*.019)*pulse(360,325):0
  const nod=(!speaking||yes)?8*accent:0
- return {mood,speaking,amount:a,accent,elapsed,curve:a*({sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
+ return {mood,speaking,action:speaking?line.action:null,amount:a,accent,elapsed,curve:a*({sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
   lift:a*lift,tilt:a*(side*tilt*(.8+.2*accent)+shake),down:a*(gaze+nod),
   gaze:a*gaze,open:1+a*open,slope:slope*a,lean:side*a*lean,side,swing:1+a*lift/25}
 }
@@ -332,39 +342,76 @@ function actFace(rig,p){
  if(mood==='happy'&&a>.55)detail.setAttribute('d','M116 138Q134 112 152 138 M188 138Q206 112 224 138')
 }
 // The sleeve bends at the elbow. Keep the hand above the torso and face artwork.
+// Local palm coordinates point up. The heel sits on the wrist and the thumb
+// faces inward. Both the SVG preview and the recorder consume these paths.
+const palmOutline={
+ open:'M-9 12 Q-13 8 -15 2 L-22 -7 Q-24 -15 -17 -12 L-11 -7 L-15 -23 Q-15 -31 -9 -28 L-4 -15 L-4 -31 Q0 -38 4 -31 L5 -15 L10 -26 Q16 -30 17 -22 L14 -5 Q16 7 9 12 Z',
+ soft:'M-10 11 Q-16 6 -16 -5 Q-16 -12 -10 -10 Q-13 -21 -5 -19 Q1 -25 6 -19 Q15 -19 15 -9 Q17 6 9 11Z',
+ fist:'M-10 11 Q-18 6 -16 -6 Q-17 -15 -10 -15 Q-5 -21 1 -16 Q9 -20 11 -13 Q18 -12 15 -3 Q17 7 9 11Z',
+ touch:'M-10 12 L-19 -4 Q-21 -11 -15 -10 L-11 -6 L-12 -22 Q-11 -28 -5 -25 L-4 -14 L-3 -29 Q1 -34 5 -28 L5 -14 L7 -23 Q13 -27 14 -20 L14 -1 Q15 7 8 12Z'
+}
 function gestureArm(arm,i,dx,p){
- const sign=i?1:-1,shoulder=170+55*sign
- const angle=(-12*sign+dx*.81*(p?.swing??1))*Math.PI/180
- let x=shoulder-48*Math.sin(angle),y=202+48*Math.cos(angle)
- let ex=(x+shoulder)/2,ey=(y+202)/2
+ const sign=i?1:-1,sx=170+55*sign,sy=213
+ const swing=(-12*sign+dx*.81*(p?.swing??1))*Math.PI/180
+ let x=sx-38*Math.sin(swing),y=sy+38*Math.cos(swing)
+ let ex=(x+sx)/2+sign*5,ey=(y+sy)/2
+ let rotation=-sign*168+swing*57,shape='soft'
  if(p){
-  const near=sign===p.side,b=p.accent
-  const wave=Math.sin(p.elapsed*.015)
-  // Horizontal distances are measured outwards from the body center.
-  const target={
-   excited:[113,198,115+wave*8,142-18*b],
-   surprised:[85,237,68,173-6*b],
-   sad:[61,258,16,240+5*b],
-   angry:near?[98,234,123+14*b,209-21*b]:[90,249,49,241],
-   curious:near?[94,248,118,215-12*b]:[69,246,32,202],
-   happy:near?[99,221,118+10*wave,173-10*b]:[77,242,35,221],
-   calm:near?[78,244,98,228-8*b]:null,
-   neutral:near?[79,239,100+13*b,236-30*b]:null
-  }[p.mood]
+  const near=sign===p.side,b=p.accent,wave=Math.sin(p.elapsed*.012)
+  const action=p.action||({surprised:'mouth',curious:'chin',angry:'fold',happy:'wave',excited:'cheer',sad:'clasp'}[p.mood]||'talk')
+  // Targets describe elbow, palm centre, wrist angle and finger pose.
+  let target=near?[83,240,101,223-16*b,48,'open']:null
+  if(action==='wave')target=near?[96,217,113,170,-12+wave*22,'open']:[67,248,34,222,-60,'soft']
+  if(action==='cheer')target=[108,195,116+wave*6,143-10*b,10+wave*10,'open']
+  if(action==='fold')target=[74,249,43,217,-76,'soft']
+  if(action==='clasp')target=[65,257,14,239+3*b,-69,'soft']
+  if(action==='talk'&&p.mood==='calm')target=near?[82,240,95,228,60,'soft']:null
+  if(action==='chin'||action==='mouth'||action==='head'){
+   target=[65,250,31,232,-62,'soft']
+   if(near){
+    // Evaluate the actual head and feature transforms, including turns and nods.
+    const head=arm.parentNode.querySelector('.actingHead')
+    const point=action==='head'?new DOMPoint(170+sign*62,101):new DOMPoint(170+sign*(action==='mouth'?17:12),action==='mouth'?181:203)
+    const local=(node,pt)=>{
+     const list=node.transform.baseVal
+     for(let j=list.numberOfItems-1;j>=0;j--)pt=pt.matrixTransform(list.getItem(j).matrix)
+     return pt
+    }
+    const goal=local(head,action==='head'?point:local(head.querySelector('.features'),point))
+    // Hold the gasp briefly, then let the mouth show for the rest of the line.
+    if(action==='mouth'&&p.speaking){
+     const release=Math.sin(Math.PI/2*Math.max(0,Math.min(1,(p.elapsed-610)/325)))**2
+     goal.x+=sign*40*release
+     goal.y+=24*release
+    }
+    target=[action==='head'?112:78,action==='head'?168:244,sign*(goal.x-170),goal.y,action==='head'?-42:action==='mouth'?-66:-44,action==='chin'?'fist':'touch']
+   }
+  }
   if(target){
-   const k=p.amount*(p.speaking?1:.67)
-   ex+=(170+sign*target[0]-ex)*k
-   ey+=(target[1]-ey)*k
-   x+=(170+sign*target[2]-x)*k
-   y+=(target[3]-y)*k
+   const k=Math.min(1,p.amount*(p.speaking?1.18:1.4))
+   const [elbowX,elbowY,handX,handY,turn,fingers]=target
+   const tx=action==='fold'?170-sign*handX:170+sign*handX
+   ex+=(170+sign*elbowX-ex)*k
+   ey+=(elbowY-ey)*k
+   x+=(tx-x)*k
+   y+=(handY-y)*k
+   rotation+=((sign*turn-rotation+540)%360-180)*k
+   if(k>.48)shape=fingers
   }
  }
- const d='M'+shoulder+' 211 L'+ex+' '+ey+' L'+x+' '+y
- for(const path of arm.querySelectorAll('path'))path.setAttribute('d',d)
- arm.setAttribute('transform','translate(0 0)')
- const hand=arm.querySelector('circle')
- hand.setAttribute('cx',x)
- hand.setAttribute('cy',y)
+ const theta=rotation*Math.PI/180
+ const wx=x-9*Math.sin(theta),wy=y+9*Math.cos(theta)
+ const upper='M'+sx+' '+sy+' L'+ex+' '+ey
+ const lower='M'+ex+' '+ey+' L'+wx+' '+wy
+ for(const part of arm.querySelectorAll('.upper'))part.setAttribute('d',upper)
+ for(const part of arm.querySelectorAll('.lower'))part.setAttribute('d',lower)
+ const wrist=arm.querySelector('circle')
+ wrist.setAttribute('cx',wx)
+ wrist.setAttribute('cy',wy)
+ const palm=arm.querySelector('.palm')
+ palm.setAttribute('transform','translate('+x+' '+y+') rotate('+rotation+') scale('+sign+' 1)')
+ palm.firstElementChild.setAttribute('d',palmOutline[shape])
+ palm.lastElementChild.setAttribute('d',shape==='fist'?'M-14 -5 Q0 -11 4 -4 L-5 0':shape==='soft'?'M-12 -9 Q-3 -10 -4 -3':'M-11 -6 Q-2 -5 -3 3')
 }
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
@@ -420,9 +467,10 @@ function animateAvatar(t,m,source){
   const lean=sway*(source?2:1)
   rig.querySelector('.bounce').setAttribute('transform','translate(0 '+(-m*(beat*6+2*Math.sin(t*2)))+') rotate('+lean+' 170 260)')
   const p=rig.querySelector('.stride')?performancePose(index):null
-  if(rig.querySelector('.stride')){stride(rig,index,p);actFace(rig,p)}
+
   rig.querySelector('.hat').setAttribute('transform',(rig.id.endsWith('pogo')?'translate(0 19) scale(1 .81) ':'')+'rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
+  if(rig.querySelector('.stride')){actFace(rig,p);stride(rig,index,p)}
   rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.mood==='happy'&&p.amount>.55?0:p?.open??1))+') translate(0 -134)')
   for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+6*yaw+' '+(p?.gaze||0)+')')
  }
@@ -530,7 +578,7 @@ async function renderDialogue(text){
    }
    if(best&&(!beats.length||peak/22.05-beats.at(-1)>500))beats.push(peak/22.05)
   }
-  turns.push({who,start,end,text:style.text.trim(),mood:style.mood,power:style.power,beats})
+  turns.push({who,start,end,text:style.text.trim(),mood:style.mood,action:style.action,power:style.power,beats})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -864,7 +912,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Expressive 2.9'
+document.querySelector('h1').textContent='Animation studio · Expressive 3.0'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
