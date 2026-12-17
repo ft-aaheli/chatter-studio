@@ -5,7 +5,6 @@ import {fileURLToPath} from 'node:url'
 
 const models=new URL('./models/english/',import.meta.url)
 export const englishReady=['model_quantized.onnx','tokenizer.json',...['am_michael','am_fenrir','am_puck','am_echo','bm_george','af_heart','af_bella','af_sky','af_nicole','bf_emma'].map(n=>n+'.bin')].every(n=>existsSync(new URL(n,models)))
-export const hindiProfiles=['hf_alpha','hf_beta','hm_omega','hm_psi'].filter(name=>englishReady&&existsSync(new URL(name+'.bin',models)))
 let worker,queue=[]
 function launch(){
  const child=spawn('python3',['-u',fileURLToPath(new URL('./english.py',import.meta.url))],{stdio:['pipe','pipe','inherit']})
@@ -33,17 +32,15 @@ function launch(){
 // Keep a single model in RAM. Each sentence retains its own punctuation.
 export function englishSpeech(text,rate,engine,voice,mood='neutral',strength=0){
  if(!englishReady)throw Error('Install the English voice pack first')
- const hindi=hindiProfiles.includes(engine)
- if(hindi)text=text.normalize('NFC').replace(/[।॥]+/g,'. ').replace(/[०-९]/g,d=>String(d.charCodeAt(0)-0x966))
  const british=['bm_george','bf_emma'].includes(engine)
- if(voice.set_voice(hindi?'hi':british?'en':'en-us')!==0)throw Error('Speech phonemizer unavailable')
+ if(voice.set_voice(british?'en':'en-us')!==0)throw Error('English phonemizer unavailable')
  const lines=[]
  let phones=[]
  function flush(mark){
   if(phones.length)lines.push([...phones,mark])
   phones=[]
  }
- for(const {segment} of new Intl.Segmenter(hindi?'hi':'en',{granularity:'sentence'}).segment(text)){
+ for(const {segment} of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)){
   const sentence=segment.trim().replace(/[’‘]/g,"'").replace(/(?<=\d),(?=\d{3}\b)/g,'').replace(/[–—]/g,', ')
   for(const part of sentence.split(/([,;:]\s+)/)){
    if(/^[,;:]/.test(part)){if(phones.length)phones.push(part[0]);continue}

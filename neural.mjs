@@ -1,8 +1,8 @@
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-export function neural(text,rate,voice,language='en'){
+export function neural(text,rate,voice){
  const lines=[]
- for(const {segment} of new Intl.Segmenter(language,{granularity:'sentence'}).segment(text)){
+ for(const {segment} of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text)){
   let phones=[],space=false
   function flush(end){
    if(phones.length)lines.push([...phones,end])
@@ -19,11 +19,7 @@ export function neural(text,rate,voice,language='en'){
      }else if(e.type==='phoneme'&&e.id){
       if(space)phones.push(' ')
       space=false
-      // Approximate phones missing in the US training set while keeping one timing mark per sound.
-      const adapted=e.id.replace(/[ʈ]/g,'t').replace(/ɖ/g,'d').replace(/[ɳɲ]/g,'n')
-       .replace(/[ɾɽr]/g,'ɹ').replace(/ʋ/g,'v').replace(/ʂ/g,'ʃ').replace(/[ɦʰ]/g,'h')
-       .replace(/[̪̃]/g,'').replace(/a/g,'ɑ').replace(/g/g,'ɡ')
-      phones.push(language==='en'?e.id:adapted)
+      phones.push(e.id)
      }
     }
    })

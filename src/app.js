@@ -301,7 +301,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses Hindi and English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -615,9 +615,7 @@ async function renderDialogue(text){
   if(!match||!match[2].trim())throw Error('Check line '+(i+1)+' · Use A: or B: and up to 450 characters.')
   const who=Number(match[1].toUpperCase()==='B')
   const style=direction(cleanMotion(match[2]),who?'B':'',i+1)
-  const choice=$(who?'Bengine':'engine').value
-  const language=/^kokoro-h[fm]_/.test(choice)?'hi':choice.match(/^(bn|hi)/)?.[0]||'en'
-  const engine=language==='en'||choice.startsWith('kokoro-')?choice:choice.endsWith('Classic')?'classic':'neural'
+  const engine=$(who?'Bengine':'engine').value, language='en'
   $('play').textContent='Generating '+(i+1)+' of '+lines.length+'…'
   const data=await speakLine(style,engine,language,i+1)
   const raw=data.samples
@@ -915,10 +913,8 @@ for(const prefix of ['','B']){
   button.textContent='Preparing…'
   try{
    await ctx.resume()
-   const choice=$(prefix+'engine').value
-   const language=/^kokoro-h[fm]_/.test(choice)?'hi':choice.match(/^(bn|hi)/)?.[0]||'en'
-   const engine=language==='en'||choice.startsWith('kokoro-')?choice:choice.endsWith('Classic')?'classic':'neural'
-   const text={en:'Wait, you walked all that way? I thought you took the bus!',hi:'नमस्ते! आज मौसम कितना अच्छा है। चलो, थोड़ा घूम आते हैं।',bn:'নমস্কার! আপনি কেমন আছেন?'}[language]
+   const engine=$(prefix+'engine').value, language='en'
+   const text='Wait, you walked all that way? I thought you took the bus!'
    const style=direction(text,prefix,1)
    const clip=await speakLine(style,engine,language,1)
    if(token!==previewId)return
@@ -971,7 +967,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.5'
+document.querySelector('h1').textContent='Animation studio · Offline 3.6 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1609,12 +1605,7 @@ async function addEnglishVoices(){
  const pack=await response.json()
  if(!pack.ready)return
  if(pack.nativeProsody)document.querySelector('header small').textContent='● Offline · Kokoro'
- const hindi=[
-  ['hf_alpha','Alpha · महिला · Female'],['hf_beta','Beta · महिला · Female'],
-  ['hm_omega','Omega · पुरुष · Male'],['hm_psi','Psi · पुरुष · Male']
- ].filter(([id])=>pack.hindiProfiles?.includes(id))
  const groups=[
-  ...(hindi.length?[['हिन्दी · India · Offline',hindi]]:[]),
   ['English · Men',[['am_michael','Michael · US'],['am_fenrir','Fenrir · US'],['bm_george','George · UK'],['am_puck','Puck · US'],['am_echo','Echo · US']]],
   ['English · Women',[['af_heart','Heart · US'],['af_bella','Bella · US'],['bf_emma','Emma · UK'],['af_sky','Sky · US'],['af_nicole','Nicole · US']]],
   ['English · Youthful cartoons',[['leo','Leo'],['kit','Kit'],['mia','Mia'],['pip','Pip']]]
