@@ -24,14 +24,26 @@ with sync_playwright() as p:
   page.wait_for_timeout(220)
   return page.evaluate("""()=>[document.querySelector('article canvas').toDataURL().slice(-1800),...['#pogo','#Briff'].map(s=>document.querySelector(s+' .boot').getAttribute('transform'))]""")
  assert frame(0,.32)!=frame(0,.79)
+ def tail_side():
+  return page.locator('#Briff .tail').evaluate('el=>Math.sign(el.getScreenCTM().a)')
+ assert tail_side()==1
  rest=frame(1,.3)
+ assert tail_side()==-1
  assert rest==frame(2,.55)
  assert '-0.88' in rest[2]
  assert frame(3,.28)!=frame(3,.75)
+ assert tail_side()==1
  page.select_option('[aria-label="Movement line 4"]','stand')
  assert frame(3,.4)==rest and len(spoken)==4
  page.uncheck('#walk')
  page.wait_for_timeout(200)
  assert '-0.88' in frame(0,.35)[2]
+ assert tail_side()==-1
+ page.select_option('#avatar','riff')
+ page.wait_for_timeout(200)
+ assert page.locator('#riff .tail').evaluate('el=>el.getScreenCTM().a>0')
+ page.select_option('#look','front')
+ page.wait_for_timeout(200)
+ assert tail_side()==1
  assert not errors,errors
  print('Walk, hold, resume, seek, face and edit passed')

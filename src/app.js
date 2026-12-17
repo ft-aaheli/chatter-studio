@@ -514,7 +514,7 @@ function position(e){
 }
 $('custom').onpointerdown=e=>{if(!$('editMouth').checked)return;e.stopPropagation();$('custom').setPointerCapture(e.pointerId);position(e)}
 $('custom').onpointermove=e=>{if($('custom').hasPointerCapture(e.pointerId))position(e)}
-function animateAvatar(t,m,source){
+function animateAvatar(t,m,source,facing){
  const sway=m*1.35*Math.sin(t*1.35)
  const rig=$($('avatar').value)
  if(rig.querySelector('.bounce')){
@@ -525,7 +525,7 @@ function animateAvatar(t,m,source){
 
   rig.querySelector('.hat').setAttribute('transform',(rig.id.endsWith('pogo')?'translate(0 19) scale(1 .81) ':'')+'rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
-  if(rig.querySelector('.stride')){actFace(rig,p);stride(rig,index,p)}
+  if(rig.querySelector('.stride')){actFace(rig,p);stride(rig,index,p,facing)}
   rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.mood==='happy'&&p.amount>.55?0:p?.open??1))+') translate(0 -134)')
   for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+6*yaw+' '+(p?.gaze||0)+')')
  }
@@ -580,7 +580,7 @@ return (t,m,ms)=>{
  $('eyes').setAttribute('transform','translate(0 203) scale(1 '+Math.min(1,.08+Math.abs(t%3.8-2)*11)+') translate(0 -203)')
  $('bodyRig').setAttribute('transform','translate(0 '+m*3*Math.sin(t*1.8)+') rotate('+m*1.5*Math.sin(t)+' 300 430)')
  $('head').setAttribute('transform','rotate('+m*(2*Math.sin(t*1.6)+(source?2.2*Math.sin(pos*6):0))+' 300 330)')
- animateAvatar(t,m,source)
+ animateAvatar(t,m,source,standing&&mode==='duet'&&setting!=='front'?direction:1)
 
 }
 }
@@ -964,7 +964,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.4'
+document.querySelector('h1').textContent='Animation studio · Offline 3.4.1'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1089,7 +1089,7 @@ function measureGait(){
  return {scales,moving,step,intervals,first,last,u,partial,progress,
   length:parkSpeed*period,scroll:parkSpeed*distance}
 }
-function stride(rig,index,p){
+function stride(rig,index,p,facing){
  const g=gait
  const active=g?.moving&&g.scales[index]&&pos>0&&pos<buffer.duration
  const u=active?g.u:0
@@ -1098,7 +1098,9 @@ function stride(rig,index,p){
  const bob=-(6+(p?.lift||0)*.25)*lift*(active&&g.partial ? .55:1)
  const lean=(active?2.5*Math.cos(Math.PI*(g.step+u))*weight:0)+(p?.lean||0)
  if(active||p)rig.querySelector('.bounce').setAttribute('transform','translate(0 '+bob+') rotate('+lean+' 170 254)')
- rig.querySelector('.tail')?.setAttribute('transform','rotate('+(-4*lean)+' 134 257)')
+ // Mirror only the tail around the rig's centre. Keep its hip pivot and sway.
+ const mirror=facing<0?'translate(206 0) scale(-.84 1) translate(-134 0) ':''
+ rig.querySelector('.tail')?.setAttribute('transform',mirror+'rotate('+(-4*lean*facing)+' 134 257)')
  rig.querySelectorAll('.stride').forEach((leg,i)=>{
   const side=i?1:-1
   const swinging=active&&i===g.step%2
@@ -1119,7 +1121,6 @@ function stride(rig,index,p){
   const knee=(hip+x)*.5+6+up*(23+(p?.lift||0)*.5)
   leg.querySelector('.leg').setAttribute('d','M'+hip+' '+(248+bob)+' L'+knee+' '+((y+248+bob)/2)+' L'+x+' '+y)
   leg.querySelector('.leg').setAttribute('stroke',i?'#28233c':'#544e70')
-  const facing=(!walking()||g?.moving===false)&&mode==='duet'&&$('look').value!=='front'&&((spots[index].x>spots[1-index].x)||(spots[index].x===spots[1-index].x&&index))?-1:1
   leg.querySelector('.boot').setAttribute('transform','translate('+x+' '+y+') rotate('+(up*(26-48*u))+') scale('+(.88*facing)+' 1)')
   gestureArm(rig.querySelectorAll('.arm')[i],i,dx,p)
 
