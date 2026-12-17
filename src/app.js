@@ -359,7 +359,7 @@ function animateAvatar(t,m,source){
   rig.querySelector('.bounce').setAttribute('transform','translate(0 '+(-m*(beat*6+2*Math.sin(t*2)))+') rotate('+lean+' 170 260)')
   const p=rig.querySelector('.stride')?performancePose(index):null
   if(rig.querySelector('.stride')){stride(rig,index,p);actFace(rig,p)}
-  rig.querySelector('.hat').setAttribute('transform','rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
+  rig.querySelector('.hat').setAttribute('transform',(rig.id.endsWith('pogo')?'translate(0 19) scale(1 .81) ':'')+'rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
   rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.open??1))+') translate(0 -134)')
   for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+6*yaw+' '+(p?.gaze||0)+')')

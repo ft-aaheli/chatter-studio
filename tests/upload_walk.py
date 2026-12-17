@@ -27,7 +27,7 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as temp:
  path=temp+'/movie.webm'
  d.value.save_as(path)
  for sec,x in [(0,550),(1,213)]:
-  rgb=subprocess.check_output(['ffmpeg','-loglevel','error','-i',path,'-ss',str(sec),'-vf',f'crop=2:2:{x}:12','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'])
+  rgb=subprocess.check_output(['ffmpeg','-loglevel','error','-i',path,'-ss',str(sec),'-vf',f'crop=2:2:{x}:792','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'])
   assert rgb[2]>190 and rgb[0]<50,rgb
  t.uncheck('#walk')
  t.wait_for_selector('article canvas',state='hidden')
