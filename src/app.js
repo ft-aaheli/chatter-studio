@@ -274,13 +274,10 @@ for(const leg of document.querySelectorAll('article .bounce > .hat')){
  head.querySelector('.features').insertAdjacentHTML('beforeend','<path class="brows" stroke="#28233c" stroke-width="7" stroke-linecap="round" fill="none"/><path class="expression" stroke="#28233c" stroke-width="7" stroke-linecap="round" fill="none"/>')
  for(const arm of parent.querySelectorAll('.arm')){
   const sleeve=arm.querySelector('rect'),color=sleeve.getAttribute('fill')
-  const skin=parent.parentNode.getAttribute('fill')
-  arm.innerHTML=`<path class="upper" stroke="#28233c" stroke-width="31" fill="none"/>
-   <path class="upper" stroke="${color}" stroke-width="21" fill="none"/>
-   <path class="lower" stroke="#28233c" stroke-width="24" fill="none"/>
-   <path class="lower" stroke="${skin}" stroke-width="15" fill="none"/>
-   <circle r="7" stroke="none"/>
-   <g class="palm"><path stroke-width="4.5"/><path stroke-width="3" fill="none"/></g>`
+  arm.innerHTML=`<path class="sleeve" stroke="#28233c" stroke-width="29" fill="none"/>
+   <path class="sleeve" stroke="${color}" stroke-width="19" fill="none"/>
+   <circle r="7" stroke="none" fill="${color}"/>
+   <g class="palm"><path stroke-width="4.6"/><path stroke-width="2.8" fill="none"/></g>`
   parent.append(arm)
  }
 }
@@ -315,7 +312,7 @@ function performancePose(index){
  const yes=/\b(yes|exactly|absolutely|sure)\b/i.test(line.text)
  const shake=speaking&&no?7*Math.sin(elapsed*.019)*pulse(360,325):0
  const nod=(!speaking||yes)?8*accent:0
- return {mood,speaking,action:speaking?line.action:null,amount:a,accent,elapsed,curve:a*({sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
+ return {mood,speaking,duration,power:line.power,action:speaking?line.action:null,amount:a,accent,elapsed,curve:a*({sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
   lift:a*lift,tilt:a*(side*tilt*(.8+.2*accent)+shake),down:a*(gaze+nod),
   gaze:a*gaze,open:1+a*open,slope:slope*a,lean:side*a*lean,side,swing:1+a*lift/25}
 }
@@ -342,76 +339,86 @@ function actFace(rig,p){
  if(mood==='happy'&&a>.55)detail.setAttribute('d','M116 138Q134 112 152 138 M188 138Q206 112 224 138')
 }
 // The sleeve bends at the elbow. Keep the hand above the torso and face artwork.
-// Local palm coordinates point up. The heel sits on the wrist and the thumb
-// faces inward. Both the SVG preview and the recorder consume these paths.
-const palmOutline={
- open:'M-9 12 Q-13 8 -15 2 L-22 -7 Q-24 -15 -17 -12 L-11 -7 L-15 -23 Q-15 -31 -9 -28 L-4 -15 L-4 -31 Q0 -38 4 -31 L5 -15 L10 -26 Q16 -30 17 -22 L14 -5 Q16 7 9 12 Z',
- soft:'M-10 11 Q-16 6 -16 -5 Q-16 -12 -10 -10 Q-13 -21 -5 -19 Q1 -25 6 -19 Q15 -19 15 -9 Q17 6 9 11Z',
- fist:'M-10 11 Q-18 6 -16 -6 Q-17 -15 -10 -15 Q-5 -21 1 -16 Q9 -20 11 -13 Q18 -12 15 -3 Q17 7 9 11Z',
- touch:'M-10 12 L-19 -4 Q-21 -11 -15 -10 L-11 -6 L-12 -22 Q-11 -28 -5 -25 L-4 -14 L-3 -29 Q1 -34 5 -28 L5 -14 L7 -23 Q13 -27 14 -20 L14 -1 Q15 7 8 12Z'
+// Common control points let the fingers uncurl continuously during a reach.
+const handContours=[
+ [10,10, 15,7,16,-3,13,-9, 11,-13,7,-15,4,-14, 2,-16,-4,-16,-6,-13, -10,-13,-13,-9,-13,-5, -18,-5,-18,2,-14,6, -11,10,-7,12,0,12],
+ [10,10, 15,5,15,-3,16,-14, 16,-22,9,-23,7,-12, 8,-32,-4,-32,-3,-13, -5,-27,-14,-25,-11,-11, -15,-4,-19,-14,-21,-6, -22,1,-12,13,0,12]
+]
+function palmPath(open){
+ const n=handContours[0].map((v,i)=>v+(handContours[1][i]-v)*open)
+ return 'M0 12 Q6 13 '+n.slice(0,2).join(' ')+' C'+n.slice(2).join(' ')+' Z'
+}
+function headTarget(arm,action,side){
+ const head=arm.parentNode.querySelector('.actingHead')
+ const pt=action==='head'?new DOMPoint(170+side*60,103):
+  new DOMPoint(170+side*(action==='mouth'?24:9),action==='mouth'?186:204)
+ function local(node,point){
+  const list=node.transform.baseVal
+  for(let j=list.numberOfItems-1;j>=0;j--)point=point.matrixTransform(list.getItem(j).matrix)
+  return point
+ }
+ return local(head,action==='head'?pt:local(head.querySelector('.features'),pt))
 }
 function gestureArm(arm,i,dx,p){
- const sign=i?1:-1,sx=170+55*sign,sy=213
- const swing=(-12*sign+dx*.81*(p?.swing??1))*Math.PI/180
- let x=sx-38*Math.sin(swing),y=sy+38*Math.cos(swing)
- let ex=(x+sx)/2+sign*5,ey=(y+sy)/2
- let rotation=-sign*168+swing*57,shape='soft'
+ // Work in mirrored shoulder coordinates. Keep the elbow outside the ribs
+ // as the wrist crosses the chest. Angles follow a fixed arc on each side.
+ const side=i?1:-1
+ const swing=Math.max(-1,Math.min(1,dx*side/52))
+ const idleX=66-16*swing,idleY=258-6*swing*swing
+ let x=idleX,y=idleY,ex=65-5*swing,ey=236,turn=164+24*swing,open=0
  if(p){
-  const near=sign===p.side,b=p.accent,wave=Math.sin(p.elapsed*.012)
-  const action=p.action||({surprised:'mouth',curious:'chin',angry:'fold',happy:'wave',excited:'cheer',sad:'clasp'}[p.mood]||'talk')
-  // Targets describe elbow, palm centre, wrist angle and finger pose.
-  let target=near?[83,240,101,223-16*b,48,'open']:null
-  if(action==='wave')target=near?[96,217,113,170,-12+wave*22,'open']:[67,248,34,222,-60,'soft']
-  if(action==='cheer')target=[108,195,116+wave*6,143-10*b,10+wave*10,'open']
-  if(action==='fold')target=[74,249,43,217,-76,'soft']
-  if(action==='clasp')target=[65,257,14,239+3*b,-69,'soft']
-  if(action==='talk'&&p.mood==='calm')target=near?[82,240,95,228,60,'soft']:null
-  if(action==='chin'||action==='mouth'||action==='head'){
-   target=[65,250,31,232,-62,'soft']
-   if(near){
-    // Evaluate the actual head and feature transforms, including turns and nods.
-    const head=arm.parentNode.querySelector('.actingHead')
-    const point=action==='head'?new DOMPoint(170+sign*62,101):new DOMPoint(170+sign*(action==='mouth'?17:12),action==='mouth'?181:203)
-    const local=(node,pt)=>{
-     const list=node.transform.baseVal
-     for(let j=list.numberOfItems-1;j>=0;j--)pt=pt.matrixTransform(list.getItem(j).matrix)
-     return pt
-    }
-    const goal=local(head,action==='head'?point:local(head.querySelector('.features'),point))
-    // Hold the gasp briefly, then let the mouth show for the rest of the line.
-    if(action==='mouth'&&p.speaking){
-     const release=Math.sin(Math.PI/2*Math.max(0,Math.min(1,(p.elapsed-610)/325)))**2
-     goal.x+=sign*40*release
-     goal.y+=24*release
-    }
-    target=[action==='head'?112:78,action==='head'?168:244,sign*(goal.x-170),goal.y,action==='head'?-42:action==='mouth'?-66:-44,action==='chin'?'fist':'touch']
-   }
+  const near=side===p.side,b=p.accent
+  const action=p.speaking?(p.action||({surprised:'mouth',curious:'chin',angry:'fold',happy:'wave',excited:'cheer',sad:'clasp'}[p.mood]||'talk')):
+   ({curious:'chin',sad:'clasp',surprised:'mouth'}[p.mood]||'listen')
+  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)}
+  const t=p.elapsed-(p.speaking?0:160)
+  const rise=ease(t/Math.min(390,p.duration*.42))
+  const fall=ease((p.duration-p.elapsed)/Math.min(380,p.duration*.46))
+  const wave=Math.sin((t-310)*.012)*ease((t-290)/150)*(1-ease((t-1010)/350))
+  // Hand centre, elbow guide, wrist angle, finger extension.
+  let target=null
+  if(action==='wave'&&near)target=[112+6*wave,166,96,218,8+20*wave,1]
+  if(action==='cheer')target=[108+3*b,143-9*b,105,198,13,1]
+  if(action==='fold')target=[-33,i?220:230,71,i?243:250,-86,0]
+  if(action==='clasp')target=[14,235+2*b,66,254,-66,.12]
+  if(action==='talk'&&near)target=[92+9*b,235-15*b,78,242,68+8*b,.65]
+  if(near&&['mouth','head','chin'].includes(action)){
+   const goal=headTarget(arm,action,side)
+   const head=action==='head',chin=action==='chin'
+   const release=action==='mouth'?ease((t-560)/430):0
+   target=[side*(goal.x-170)+36*release,goal.y+26*release,
+    head?101:74,head?162:240,head?-40:chin?-39:-61+28*release,chin?0:.73]
   }
   if(target){
-   const k=Math.min(1,p.amount*(p.speaking?1.18:1.4))
-   const [elbowX,elbowY,handX,handY,turn,fingers]=target
-   const tx=action==='fold'?170-sign*handX:170+sign*handX
-   ex+=(170+sign*elbowX-ex)*k
-   ey+=(elbowY-ey)*k
-   x+=(tx-x)*k
-   y+=(handY-y)*k
-   rotation+=((sign*turn-rotation+540)%360-180)*k
-   if(k>.48)shape=fingers
+   const [hx,hy,gx,gy,angle,spread]=target
+   const weight=rise*fall*ease(p.power/.56)
+   const arc=4*weight*(1-weight)
+   const inward=angle<0
+   x+=(hx-x)*weight+(hy<160?23:inward? -8:12)*arc
+   y+=(hy-y)*weight-6*arc
+   ex+=(gx-ex)*weight+(hy<160?25:9)*arc
+   ey+=(gy-ey)*weight+5*arc
+   // Never switch rotation direction mid-gesture as the walk swings through zero.
+   const start=inward?turn-360:turn
+   turn=start+(angle-start)*weight
+   open=spread*ease((weight-.08)/.87)
   }
  }
- const theta=rotation*Math.PI/180
+ const theta=turn*Math.PI/180
  const wx=x-9*Math.sin(theta),wy=y+9*Math.cos(theta)
- const upper='M'+sx+' '+sy+' L'+ex+' '+ey
- const lower='M'+ex+' '+ey+' L'+wx+' '+wy
- for(const part of arm.querySelectorAll('.upper'))part.setAttribute('d',upper)
- for(const part of arm.querySelectorAll('.lower'))part.setAttribute('d',lower)
+ const X=v=>170+side*v
+ // A rounded elbow and a continuous sleeve avoid gaps at deep bends.
+ const sx=54,sy=213
+ const mid=(v,z)=>v*.72+z*.28
+ const d='M'+X(sx)+' '+sy+' L'+X(mid(ex,sx))+' '+mid(ey,sy)+' Q'+X(ex)+' '+ey+' '+X(mid(ex,wx))+' '+mid(ey,wy)+' L'+X(wx)+' '+wy
+ for(const part of arm.querySelectorAll('.sleeve'))part.setAttribute('d',d)
  const wrist=arm.querySelector('circle')
- wrist.setAttribute('cx',wx)
+ wrist.setAttribute('cx',X(wx))
  wrist.setAttribute('cy',wy)
  const palm=arm.querySelector('.palm')
- palm.setAttribute('transform','translate('+x+' '+y+') rotate('+rotation+') scale('+sign+' 1)')
- palm.firstElementChild.setAttribute('d',palmOutline[shape])
- palm.lastElementChild.setAttribute('d',shape==='fist'?'M-14 -5 Q0 -11 4 -4 L-5 0':shape==='soft'?'M-12 -9 Q-3 -10 -4 -3':'M-11 -6 Q-2 -5 -3 3')
+ palm.setAttribute('transform','translate('+X(x)+' '+y+') rotate('+(side*turn)+') scale('+side+' 1)')
+ palm.firstElementChild.setAttribute('d',palmPath(open))
+ palm.lastElementChild.setAttribute('d','M-12 '+(-6+open*2)+' Q-6 -6 -5 0')
 }
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
@@ -912,7 +919,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Expressive 3.0'
+document.querySelector('h1').textContent='Animation studio · Expressive 3.1'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
