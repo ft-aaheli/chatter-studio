@@ -10,7 +10,7 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as d:
  for key,voice in [('engine','am_michael'),('Bengine','af_heart')]:
   t.select_option('#'+key,'kokoro-'+voice if os.getenv('NEURAL') else 'classic')
  t.check('#subtitles')
- t.fill('#scriptText','A: [laughing] [wave] You did it again!\nB: [angry] Stop that!\nA: [laugh]\nB: [excited] We did it!')
+ t.fill('#scriptText','A: [walk] [happy] [wave] You did it again!\nB: [stand] [angry] Stop that!\nA: [curious] Why?\nB: [walk] [excited] We did it!')
  t.click('#record')
  t.wait_for_selector('#saveMovie')
  with t.expect_download() as download:t.click('#saveMovie')

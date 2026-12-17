@@ -32,7 +32,7 @@ async function runScene(record){
  $('record').disabled=true
  if(record){stop();pos=0}
  if(source){stop();$('record').disabled=false;return}
- for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=true;if(!buffer)$('play').textContent='Generating speech…';loading=true;$('play').disabled=true
+ for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=true;if(!buffer)$('play').textContent='Generating speech…';loading=true;renderTrack();$('play').disabled=true
  try{
  await ctx.resume()
  if(!buffer){
@@ -40,6 +40,7 @@ async function runScene(record){
   if(!text)throw Error('Enter some text first.')
   const pcm=await renderDialogue(text)
   buffer=ctx.createBuffer(1,pcm.length,22050)
+  renderTrack()
   buffer.copyToChannel(Float32Array.from(pcm,x=>x/32768),0)
   $('seek').max=buffer.duration;$('seek').disabled=false
   g.fillStyle='#876dea'
@@ -55,11 +56,12 @@ async function runScene(record){
  }
  play()
  }catch(e){finishTake();stop();$('notice').textContent=e.message;$('status').textContent=e.message}
- finally{if(record&&!take)lock(false);for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=false;loading=false;$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
+ finally{if(record&&!take)lock(false);for(const id of ['engine','Bengine','emotion','Bemotion','strength','Bstrength','mode','scriptText','rate'])$(id).disabled=false;loading=false;renderTrack();$('play').disabled=!!take;$('record').disabled=false;if(take)lock(true)}
 }
 $('seek').oninput=e=>{pos=+e.target.value;if(source){stop();play()}}
 function reset(){
  turns=[];buffer=null;stop();pos=0;events=[];g.clearRect(0,0,1800,90)
+ if(document.getElementById('moves'))renderTrack()
  $('seek').disabled=true;$('seek').value=0
  $('speed').value=$('rate').value+' wpm'
  $('status').textContent='Generate speech to inspect the mouth poses.'
@@ -171,7 +173,6 @@ const delivery={
  neutral:[1,[0,0,0,0],1,250],
  happy:[1.045,[.25,1.15,.85,.15],1.04,190],
  excited:[1.09,[.45,2.35,1.1,2.15,.7],1.12,145],
- laughing:[1.04,[1.45,.4,1.55,.1],1.04,210],
  curious:[.98,[0,.35,-.2,1.55],1,240],
  surprised:[1.02,[1.7,.7,.2,1.1],1.09,280],
  sad:[.88,[0,-.35,-.75,-1.25],.81,420],
@@ -187,7 +188,7 @@ function direction(text,prefix,line){
  const after=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
  if(after)text=text.slice(after[0].length)
  const action=(cue||after)?.[1].toLowerCase()
- mood=({laugh:'laughing',laughter:'laughing',excitement:'excited',anger:'angry'})[mood]||mood
+ mood=({excitement:'excited',anger:'angry'})[mood]||mood
  if(mood==='auto'){
   if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
   else if(/\b(furious|angry|stop it|how dare you)\b/i.test(text))mood='angry'
@@ -199,7 +200,7 @@ function direction(text,prefix,line){
    /[!！]/.test(text)?'excited':/…|\.\.\./.test(text)?'calm':'neutral'
  }
  if(!Object.hasOwn(delivery,mood))throw Error('Unknown emotion on line '+line+'. Try [happy] or [sad].')
- if((!text.trim()&&mood!=='laughing')||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
+ if(!text.trim()||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
  const [pace,curve,gain,gap]=delivery[mood]
  const strength=+$(prefix+'strength').value/100
  const scale=x=>1+strength*(x-1)
@@ -218,7 +219,7 @@ function expressionFrames(raw,rate,mood,curve,gain,strength){
   energy[n]=Math.sqrt(power/hop)
   peak=Math.max(peak,energy[n])
  }
- const force=mood==='angry',bright=mood==='excited'||mood==='laughing'
+ const force=mood==='angry',bright=mood==='excited'
  const accents=new Float32Array(count)
  let prev=-20
  for(let n=1;n<count-1;n++){
@@ -267,50 +268,12 @@ function express(clip,{strength,curve,gain,mood}){
  while(k<events.length)events[k++].t=j*ms
  return out.subarray(0,j)
 }
-// Make a brief voiced chuckle from the selected speaker's aspirated vowel.
-// Each pulse has a separate breath, pitch fall, decay and mouth event.
-function chuckle(clip,power){
- const rate=clip.rate,raw=new Int16Array(Uint8Array.from(atob(clip.pcm),c=>c.charCodeAt(0)).buffer)
- let peak=0
- for(const v of raw)peak=Math.max(peak,Math.abs(v))
- if(!peak)throw Error('Silent laugh sample')
- const first=raw.findIndex(v=>Math.abs(v)>peak*.025)
- const last=raw.findLastIndex(v=>Math.abs(v)>peak*.045)
- const start=Math.max(0,first-Math.round(rate*.015))
- const length=Math.min(last-start+1,Math.round(.26*rate))
- const pcm=[],events=[]
- for(const [speed,level,gap] of [[1.1,.87,32],[1.03,1,46],[.96,.69,115]]){
-  const begin=pcm.length
-  events.push({p:'h',t:begin*1000/rate})
-  for(let pos=0;pos<length-1;){
-   const x=pos/length,i=Math.floor(pos)
-   const sample=raw[start+i]+(raw[start+i+1]-raw[start+i])*(pos-i)
-   const env=Math.min(1,x*19,(1-x)*4)*(1-.36*x)
-   pcm.push(Math.round(sample*level*env*(.72+.28*power)))
-   pos+=speed*(1+power*(.26-.31*x))
-  }
-  events.push({p:'a',t:(begin+.26*(pcm.length-begin))*1000/rate},{p:'',t:pcm.length*1000/rate})
-  for(let j=0;j<gap*rate/1000;j++)pcm.push(0)
- }
- return {samples:Int16Array.from(pcm),rate,events}
-}
 async function speakLine(style,engine,language,line){
- async function fetchSpeech(text,rate){
-  const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text,engine,language,rate})})
-  if(!response.ok)throw Error('Speech failed on line '+line)
-  return response.json()
- }
- const laugh=style.mood==='laughing'?chuckle(await fetchSpeech({en:'Ha!',hi:'हा!',bn:'হা!'}[language],198),style.power):null
- if(!style.text.trim())return {...laugh,lead:laugh.samples.length*1000/laugh.rate}
- const clip=await fetchSpeech(style.text,style.rate)
- const samples=express(clip,style)
- if(!laugh)return {samples,rate:clip.rate,events:clip.events,lead:0}
- if(laugh.rate!==clip.rate)throw Error('Voice rate changed on line '+line)
- const lead=1000*laugh.samples.length/clip.rate
- const combined=new Int16Array(laugh.samples.length+samples.length)
- combined.set(laugh.samples)
- combined.set(samples,laugh.samples.length)
- return {samples:combined,rate:clip.rate,lead,events:[...laugh.events,...clip.events.map(e=>({...e,t:e.t+lead}))]}
+ if(engine.startsWith('eleven-'))return cloudSpeech(style,engine,line)
+ const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,engine,language,rate:style.rate})})
+ if(!response.ok)throw Error('Speech failed on line '+line)
+ const clip=await response.json()
+ return {samples:express(clip,style),rate:clip.rate,events:clip.events,lead:0}
 }
 for(const prefix of ['','B']){
  const label=document.createElement('label')
@@ -332,7 +295,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [laughing] Really? or B: [angry] Stop! Use [laugh] alone for a chuckle. Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -599,12 +562,13 @@ const fox=group($('head'),5)
 const index=prefix?1:0
 let yaw=0,last=0
 return (t,m,ms)=>{
- const direction=Math.sign(spots[1-index].x-spots[index].x)
+ const direction=Math.sign(spots[1-index].x-spots[index].x)||(index?-1:1)
  const setting=document.getElementById('look').value
  const clock=buffer?pos:t
  const phase=(clock+(index?0:3.4))%8
- const glance=setting==='auto'&&phase>5.3&&phase<7.1
- const goal=mode==='solo'||setting==='front'||glance?0:direction
+ const standing=!walking()||(buffer?!gait?.moving:motionCue(document.getElementById('scriptText').value.trim().replace(/^[AB]\s*[:：]/i,''))==='stand')
+ const glance=!standing&&setting==='auto'&&phase>5.3&&phase<7.1
+ const goal=mode==='solo'||setting==='front'||glance?0:direction*(standing?1.18:1)
  yaw+=(goal-yaw)*(1-Math.exp(-9*Math.min(.1,t-last)))
  last=t
  const width=1-.17*yaw*yaw
@@ -644,7 +608,7 @@ async function renderDialogue(text){
   const match=mode==='solo'?['','A',line]:line.match(/^\s*([AB])\s*[:：]\s*(.+)/i)
   if(!match||!match[2].trim())throw Error('Check line '+(i+1)+' · Use A: or B: and up to 450 characters.')
   const who=Number(match[1].toUpperCase()==='B')
-  const style=direction(match[2],who?'B':'',i+1)
+  const style=direction(cleanMotion(match[2]),who?'B':'',i+1)
   const choice=$(who?'Bengine':'engine').value
   const language=choice.match(/^(bn|hi)/)?.[0]||'en'
   const engine=language==='en'?choice:choice.endsWith('Classic')?'classic':'neural'
@@ -669,7 +633,7 @@ async function renderDialogue(text){
    }
    if(best&&(!beats.length||peak/22.05-beats.at(-1)>500))beats.push(peak/22.05)
   }
-  turns.push({who,start,end,text:style.text.trim(),speechStart:start+data.lead,mood:style.mood==='laughing'?'happy':style.mood,action:style.action,power:style.power,beats})
+  turns.push({who,start,end,text:style.text.trim(),speechStart:start+data.lead,mood:style.mood,action:style.action,power:style.power,beats})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -961,7 +925,7 @@ for(const prefix of ['','B']){
    previewSource.onended=()=>{if(token===previewId){previewSource=null;button.textContent='▷ Preview voice'}}
    previewSource.start()
    button.textContent='■ Stop preview'
-  }catch{if(token===previewId)button.textContent='Preview failed · Retry'}
+  }catch(error){if(token===previewId){button.textContent='Preview failed · Retry';note.textContent=error.message}}
  }
 }
 
@@ -1001,7 +965,107 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Expressive 3.2'
+document.querySelector('h1').textContent='Animation studio · Timeline 3.3'
+// Movement cues carry forward until the next explicit change.
+function motionCue(text){
+ const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
+ return prefix.match(/\[(stand|walk)\]/i)?.[1].toLowerCase()||''
+}
+function cleanMotion(text){
+ return text.replace(/^(?:\s*\[[^\]]+\])*/,tags=>tags.replace(/\[(walk|stand)\]/ig,'')).trim()
+}
+const track=document.createElement('div')
+track.id='movementTrack'
+track.style.cssText='display:block;padding:12px;background:#f5f4ff;border-radius:10px;margin:10px 0'
+track.innerHTML='<strong>Movement timeline</strong><p style="margin:5px 0">Each cue continues until the next change. Use Walk &amp; talk and Body movement to enable walking.</p><div id="moves" style="max-height:200px;overflow:auto"></div>'
+$('scriptText').after(track)
+const strip=document.createElement('div')
+strip.style.cssText='display:flex;gap:2px;margin:10px 0 4px;height:26px'
+strip.id='motionStrip'
+$('seek').before(strip)
+function renderTrack(){
+ const rows=$('moves')
+ rows.replaceChildren()
+ strip.replaceChildren()
+ track.hidden=mode==='solo'
+ const lines=$('scriptText').value.split('\n')
+ let state='walk',index=0
+ for(const [n,line] of lines.entries()){
+  if(!line.trim()||mode==='solo')continue
+  const match=line.match(/^(\s*[AB]\s*[:：]\s*)(.*)/i)
+  if(!match)continue
+  const cue=motionCue(match[2])
+  state=cue||state
+  const turn=buffer?turns[index]:null
+  if(turn)turn.move=state
+  const row=document.createElement('div')
+  row.style.cssText='display:flex;align-items:center;gap:6px;padding:4px 0'
+  const label=document.createElement('span')
+  label.style.cssText='flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
+  label.textContent=(turn?(turn.start/1000).toFixed(1)+'s · ': (index+1)+' · ')+line.replace(/\[[^\]]+\]\s*/g,'')
+  label.title=line
+  const select=document.createElement('select')
+  select.style.cssText='width:117px;margin:0'
+  select.setAttribute('aria-label','Movement line '+(index+1))
+  select.add(new Option('Continue',''))
+  select.add(new Option('Walk','walk'))
+  select.add(new Option('Stand','stand'))
+  select.value=cue
+  select.disabled=loading||!!take
+  select.onchange=()=>{
+   const updated=$('scriptText').value.split('\n')
+   updated[n]=match[1]+(select.value?'['+select.value+'] ':'')+cleanMotion(match[2])
+   if(updated.join('\n').length>4000){select.value=cue;return alert('Shorten the script to add this cue.')}
+   $('scriptText').value=updated.join('\n')
+   renderTrack()
+  }
+  row.append(label,select)
+  rows.append(row)
+  if(turn){
+   const block=document.createElement('button')
+   const end=turns[index+1]?.start??buffer.duration*1000
+   block.style.cssText='flex:'+(end-turn.start)+' 1 0;min-width:0;overflow:hidden;padding:0;border:0;margin:0;font-size:11px;color:white;background:'+(state==='walk'?'#5945c5':'#126959')
+   block.textContent=state==='walk'?'Walk':'Stand'
+   block.title=label.textContent
+   block.onclick=()=>{if(!loading&&!take){$('seek').value=turn.start/1000;$('seek').dispatchEvent(new Event('input'))}}
+   strip.append(block)
+  }
+  index++
+ }
+ strip.hidden=!strip.children.length
+ strip.style.display=strip.hidden?'none':'flex'
+ if(buffer)buildRuns()
+}
+let runs=[]
+function buildRuns(){
+ runs=[]
+ for(const line of turns){
+  const moving=line.move!=='stand'
+  if(runs.at(-1)?.moving===moving)continue
+  const start=line.start/1000
+  if(runs.length)runs.at(-1).end=start
+  runs.push({start,end:buffer.duration,moving})
+ }
+ let distance=0
+ for(const run of runs){
+  run.offset=distance
+  run.base=walkClock(run.start)
+  run.length=walkClock(run.end)-run.base
+  if(run.moving)distance+=run.length
+ }
+}
+function motionAt(seconds){
+ const run=runs.find(r=>seconds<r.end)||runs.at(-1)
+ if(run){
+  const elapsed=run.moving?Math.max(0,walkClock(seconds)-run.base):0
+  return {moving:run.moving,duration:run.length,elapsed,distance:run.offset+elapsed}
+ }
+ return {moving:false,distance:0}
+}
+$('acting').addEventListener('change',()=>{if(buffer)buildRuns()})
+$('mode').addEventListener('change',renderTrack)
+renderTrack()
+
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -1011,23 +1075,24 @@ function measureGait(){
  })
  const visible=scales.filter(Boolean)
  if(!visible.length)return null
- const duration=walkClock(buffer.duration)
+ const {moving,duration,elapsed,distance}=motionAt(pos)
+ if(!moving)return {scales,moving:false,scroll:parkSpeed*distance}
  const cadence=Math.max(2.08,parkSpeed/(112*Math.min(...visible)))
  const intervals=Math.max(1,Math.ceil(duration*cadence-.35))
  const period=duration/intervals
- const time=Math.min(intervals,walkClock(pos)/period)+.5
+ const time=Math.min(intervals,elapsed/period)+.5
  const step=Math.floor(time)
  const first=step===0,last=step===intervals
  const fraction=first?(time-.5)*2:last?(time-step)*2:time-step
  const u=Math.max(0,Math.min(1,fraction))
  const partial=first||last
  const progress=u*u*(3-2*u)
- return {scales,step,intervals,first,last,u,partial,progress,
-  length:parkSpeed*period,scroll:parkSpeed*walkClock(pos)}
+ return {scales,moving,step,intervals,first,last,u,partial,progress,
+  length:parkSpeed*period,scroll:parkSpeed*distance}
 }
 function stride(rig,index,p){
  const g=gait
- const active=g&&g.scales[index]&&pos>0&&pos<buffer.duration
+ const active=g?.moving&&g.scales[index]&&pos>0&&pos<buffer.duration
  const u=active?g.u:0
  const lift=Math.sin(Math.PI*u)**2
  const weight=!active?0:g.first?g.progress:g.last?1-g.progress:1
@@ -1055,7 +1120,8 @@ function stride(rig,index,p){
   const knee=(hip+x)*.5+6+up*(23+(p?.lift||0)*.5)
   leg.querySelector('.leg').setAttribute('d','M'+hip+' '+(248+bob)+' L'+knee+' '+((y+248+bob)/2)+' L'+x+' '+y)
   leg.querySelector('.leg').setAttribute('stroke',i?'#28233c':'#544e70')
-  leg.querySelector('.boot').setAttribute('transform','translate('+x+' '+y+') rotate('+(up*(26-48*u))+') scale(.88 1)')
+  const facing=(!walking()||g?.moving===false)&&mode==='duet'&&$('look').value!=='front'&&((spots[index].x>spots[1-index].x)||(spots[index].x===spots[1-index].x&&index))?-1:1
+  leg.querySelector('.boot').setAttribute('transform','translate('+x+' '+y+') rotate('+(up*(26-48*u))+') scale('+(.88*facing)+' 1)')
   gestureArm(rig.querySelectorAll('.arm')[i],i,dx,p)
 
  })
@@ -1552,3 +1618,31 @@ async function addEnglishVoices(){
  }
 }
 addEnglishVoices().catch(console.warn)
+
+// Opt-in per speaker. The local voice remains selected on every page load.
+async function cloudSpeech(style,engine,line){
+ const response=await fetch('/cloud-voices',{method:'POST',headers:{'Content-Type':'application/json','X-Studio':'speech'},
+  body:JSON.stringify({slot:Number(engine.slice(-1)),text:style.text,mood:style.mood,rate:+$('rate').value})})
+ const data=await response.json()
+ if(!response.ok)throw Error('Line '+line+' · '+data.error)
+ return {samples:new Int16Array(Uint8Array.from(atob(data.pcm),c=>c.charCodeAt(0)).buffer),events:data.events,rate:data.rate,lead:0}
+}
+async function addCloud(){
+ const response=await fetch('/cloud-voices',{cache:'no-store'})
+ if(!response.ok)return
+ const {available}=await response.json()
+ if(!available.some(Boolean))return
+ for(const key of ['engine','Bengine']){
+  const menu=$(key)
+  available.forEach((ok,i)=>{if(ok)menu.add(new Option('ElevenLabs v3 · Cloud '+(i?'B':'A'),'eleven-'+i))})
+  const warning=document.createElement('small')
+  warning.textContent='Preview and generation send this speaker’s text to ElevenLabs and may use paid credits. Intensity controls movement only.'
+  warning.hidden=true
+  menu.closest('label').after(warning)
+  menu.addEventListener('change',()=>{
+   warning.hidden=!menu.value.startsWith('eleven-')
+   document.querySelector('header small').textContent=['engine','Bengine'].some(id=>$(id).value.startsWith('eleven-'))?'● ElevenLabs cloud selected':'● Local speech engine'
+  })
+ }
+}
+addCloud().catch(console.warn)

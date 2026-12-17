@@ -47,6 +47,7 @@ function styledSpeech(text,rate,style){
  return JSON.stringify({...clip,pcm:pcm.toString('base64')})
 }
 http.createServer(async(req,res)=>{
+ if(req.url==='/cloud-voices')return (await import('./cloud-voices.mjs')).cloud(req,res)
  try{
   if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady}));return}
   if(req.url==='/speech' && req.method==='POST'){
