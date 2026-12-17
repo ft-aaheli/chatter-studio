@@ -30,7 +30,7 @@ function launch(){
  return child
 }
 // Keep a single model in RAM. Each sentence retains its own punctuation.
-export function englishSpeech(text,rate,engine,voice){
+export function englishSpeech(text,rate,engine,voice,mood='neutral',strength=0){
  if(!englishReady)throw Error('Install the English voice pack first')
  const british=['bm_george','bf_emma'].includes(engine)
  if(voice.set_voice(british?'en':'en-us')!==0)throw Error('English phonemizer unavailable')
@@ -60,6 +60,6 @@ export function englishSpeech(text,rate,engine,voice){
  const child=worker||launch()
  return new Promise((resolve,reject)=>{
   queue.push({resolve,reject,timer:setTimeout(()=>child.abort(Error('Voice timeout')),180000)})
-  child.stdin.write(JSON.stringify({lines,rate,engine})+'\n')
+  child.stdin.write(JSON.stringify({lines,rate,engine,mood,strength})+'\n')
  })
 }

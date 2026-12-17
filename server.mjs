@@ -47,13 +47,12 @@ function styledSpeech(text,rate,style){
  return JSON.stringify({...clip,pcm:pcm.toString('base64')})
 }
 http.createServer(async(req,res)=>{
- if(req.url==='/cloud-voices')return (await import('./cloud-voices.mjs')).cloud(req,res)
  try{
-  if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady}));return}
+  if(req.url==='/english-pack'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ready:englishReady,nativeProsody:true}));return}
   if(req.url==='/speech' && req.method==='POST'){
    let body=''
    for await(const data of req){body+=data.toString('latin1');if(body.length>4000)throw Error()}
-   const {text,rate,engine,language='en'}=JSON.parse(Buffer.from(body,'latin1').toString())
+   const {text,rate,engine,language='en',mood='neutral',strength=0}=JSON.parse(Buffer.from(body,'latin1').toString())
    if(typeof text!=='string'||!text.trim()||text.length>450||!(rate>=100&&rate<=220))throw Error()
    res.setHeader('Content-Type','application/json')
    if(!['en','bn','hi'].includes(language))throw Error()
@@ -64,7 +63,7 @@ http.createServer(async(req,res)=>{
     return
    }
    if(typeof engine==='string'&&engine.startsWith('kokoro-')){
-    try{res.end(await englishSpeech(text,Number(rate),engine.slice(7),voice))}
+    try{res.end(await englishSpeech(text,Number(rate),engine.slice(7),voice,mood,strength))}
     catch(error){console.error(error.message);res.writeHead(503).end()}
     return
    }

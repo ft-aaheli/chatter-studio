@@ -19,7 +19,36 @@ def symbols(phone, uk):
         phone=phone.replace('ɜːɹ','ɜɹ').replace('ɜː','ɜɹ').replace('ː','')
     return phone
 
-def synth(lines, engine, rate):
+# Pitch offsets in semitones. The model supplies its own base pitch and stress.
+# Final values are stressed vowel length, punctuation duration, and loudness.
+DELIVERY={
+    'neutral':([0,0],1,1,1),
+    'happy':([0,1.6,.6,1.3,.3],1.06,.95,1.02),
+    'curious':([0,1,.2,-.3,1.9,3.1],1.1,1.08,1),
+    'surprised':([.8,3.5,1.7,.5,1.5],1.15,1.2,1.06),
+    'excited':([.5,2.6,1.2,2.8,.4],1.12,.82,1.08),
+    'sad':([0,-.4,-1.2,-.7,-2.3],1.17,1.38,.82),
+    'calm':([0,-.5,.1,-.9],1.06,1.18,.92),
+    'angry':([.3,1.7,-.1,1.1,-2.6],1.21,.83,1.12)
+}
+def controls(mood,strength,marks,count):
+    contour,stretch,pause,gain=DELIVERY[mood]
+    rhythm=np.ones(count+2,np.float32)
+    x=np.linspace(0,1,160)
+    offsets=np.interp(x,np.linspace(0,1,len(contour)),contour)
+    for i,phone in marks:
+        if not phone:
+            rhythm[i]=1+strength*(pause-1)
+        elif 'ˈ' in phone:
+            rhythm[min(count,i+1)]=1+strength*(stretch-1)
+            if mood in ('excited','happy','angry','surprised'):
+                offsets+=.8*np.exp(-((x-i/count)/.045)**2)
+    melody=np.exp2(np.clip(offsets,-3,4)*strength/12).astype(np.float32)
+    return dict(melody=melody.reshape(1,1,-1),rhythm=rhythm),1+strength*(gain-1)
+
+def synth(lines, engine, rate, mood='neutral', strength=0):
+    strength=max(0,min(1,float(strength)))
+    if mood not in DELIVERY: raise ValueError('Unsupported emotion')
     speed=np.array([max(.72,min(1.36,rate/155))],np.float32)
     chunks, events, offset = [], [], 0
     for line in lines:
@@ -33,7 +62,8 @@ def synth(lines, engine, rate):
         if not 1<=len(ids)<=510:
             raise ValueError('Please split this sentence')
         style=profiles[engine][len(ids)-1:len(ids)]
-        audio,ticks=session.run(outputs,dict(input_ids=np.array([[0,*ids,0]],np.int64),style=style,speed=speed))
+        params,gain=controls(mood,strength,marks,len(ids))
+        audio,ticks=session.run(outputs,dict(input_ids=np.array([[0,*ids,0]],np.int64),style=style,speed=speed,**params))
         audio=audio.ravel()
         ticks=ticks.ravel()
         if len(ticks)!=len(ids)+2 or not np.isfinite(audio).all():
@@ -57,8 +87,9 @@ def synth(lines, engine, rate):
         offset+=len(audio)
     samples=np.concatenate(chunks)
     peak=max(.25,float(np.max(np.abs(samples))))
-    pcm=(samples*(29000/peak)).astype('<i2')
-    return dict(rate=24000,pcm=base64.b64encode(pcm).decode(),events=events)
+    scaled=samples*(29000/peak)*gain
+    pcm=np.clip(scaled,-32500,32500).astype('<i2')
+    return dict(nativeProsody=True,rate=24000,pcm=base64.b64encode(pcm).decode(),events=events)
 
 def load():
     opts=ort.SessionOptions()
@@ -78,7 +109,30 @@ def load():
     end=29+size
     tensor=b'\x08\x01'+field(18,field(10,b'')*2)
     extra=field(98,field(10,b'/encoder/Clip_output_0')+field(18,field(10,tensor)))
-    graph=raw[:25]+varint(size+len(extra))+raw[29:end]+extra+raw[end:]
+    # Install controls in memory only. The offsets below are verified against
+    # this exact quantized release and never used with a different graph.
+    import hashlib
+    if hashlib.sha256(raw).hexdigest()!='fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478':
+        raise ValueError('Unsupported English model checksum')
+    def input_tensor(name, rank):
+        spec=b'\x08\x01'+field(18,field(10,b'')*rank)
+        return field(90,field(10,name)+field(18,field(10,spec)))
+    def node(op,inputs,out,attrs=b''):
+        return field(10,b''.join(field(10,k) for k in inputs)+field(18,out)+field(26,out+b'_op')+field(34,op)+attrs)
+    def control(graph,begin,finish,key,addition):
+        producer=graph[begin:finish]
+        assert producer.count(key)==1
+        return graph[:begin]+producer.replace(key,b'X'+key[1:])+addition+graph[finish:]
+    body=raw[29:end]
+    f0=b'/decoder/decoder/Unsqueeze_output_0'
+    base=b'X'+f0[1:]
+    linear=field(42,field(10,b'mode')+field(34,b'linear')+varint(20*8)+varint(3))
+    pitch=node(b'Shape',[base],b'pitch_dims')+node(b'Resize',[b'melody',b'',b'',b'pitch_dims'],b'pitch_scale',linear)
+    body=control(body,636512,636652,f0,pitch+node(b'Mul',[base,b'pitch_scale'],f0))
+    duration=b'/encoder/Div_output_0'
+    body=control(body,576904,576994,duration,node(b'Mul',[b'X'+duration[1:],b'rhythm'],duration))
+    body+=extra+input_tensor(b'melody',3)+input_tensor(b'rhythm',1)
+    graph=raw[:25]+varint(len(body))+body+raw[end:]
     return ort.InferenceSession(graph,opts,providers=['CPUExecutionProvider'])
 
 if __name__=='__main__':

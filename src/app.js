@@ -269,11 +269,10 @@ function express(clip,{strength,curve,gain,mood}){
  return out.subarray(0,j)
 }
 async function speakLine(style,engine,language,line){
- if(engine.startsWith('eleven-'))return cloudSpeech(style,engine,line)
- const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,engine,language,rate:style.rate})})
+ const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,engine,language,mood:style.mood,strength:style.strength,rate:style.rate})})
  if(!response.ok)throw Error('Speech failed on line '+line)
  const clip=await response.json()
- return {samples:express(clip,style),rate:clip.rate,events:clip.events,lead:0}
+ return {samples:express(clip,clip.nativeProsody?{strength:0}:style),rate:clip.rate,events:clip.events,lead:0}
 }
 for(const prefix of ['','B']){
  const label=document.createElement('label')
@@ -965,7 +964,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Timeline 3.3'
+document.querySelector('h1').textContent='Animation studio · Offline 3.4'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1598,7 +1597,10 @@ SOFTWARE.
 // Keep existing voices on installations without the optional local pack.
 async function addEnglishVoices(){
  const response=await fetch('/english-pack',{cache:'no-store'})
- if(!response.ok||!(await response.json()).ready)return
+ if(!response.ok)return
+ const pack=await response.json()
+ if(!pack.ready)return
+ if(pack.nativeProsody)document.querySelector('header small').textContent='● Offline · Kokoro'
  const groups=[
   ['English · Men',[['am_michael','Michael · US'],['am_fenrir','Fenrir · US'],['bm_george','George · UK'],['am_puck','Puck · US'],['am_echo','Echo · US']]],
   ['English · Women',[['af_heart','Heart · US'],['af_bella','Bella · US'],['bf_emma','Emma · UK'],['af_sky','Sky · US'],['af_nicole','Nicole · US']]],
@@ -1619,30 +1621,3 @@ async function addEnglishVoices(){
 }
 addEnglishVoices().catch(console.warn)
 
-// Opt-in per speaker. The local voice remains selected on every page load.
-async function cloudSpeech(style,engine,line){
- const response=await fetch('/cloud-voices',{method:'POST',headers:{'Content-Type':'application/json','X-Studio':'speech'},
-  body:JSON.stringify({slot:Number(engine.slice(-1)),text:style.text,mood:style.mood,rate:+$('rate').value})})
- const data=await response.json()
- if(!response.ok)throw Error('Line '+line+' · '+data.error)
- return {samples:new Int16Array(Uint8Array.from(atob(data.pcm),c=>c.charCodeAt(0)).buffer),events:data.events,rate:data.rate,lead:0}
-}
-async function addCloud(){
- const response=await fetch('/cloud-voices',{cache:'no-store'})
- if(!response.ok)return
- const {available}=await response.json()
- if(!available.some(Boolean))return
- for(const key of ['engine','Bengine']){
-  const menu=$(key)
-  available.forEach((ok,i)=>{if(ok)menu.add(new Option('ElevenLabs v3 · Cloud '+(i?'B':'A'),'eleven-'+i))})
-  const warning=document.createElement('small')
-  warning.textContent='Preview and generation send this speaker’s text to ElevenLabs and may use paid credits. Intensity controls movement only.'
-  warning.hidden=true
-  menu.closest('label').after(warning)
-  menu.addEventListener('change',()=>{
-   warning.hidden=!menu.value.startsWith('eleven-')
-   document.querySelector('header small').textContent=['engine','Bengine'].some(id=>$(id).value.startsWith('eleven-'))?'● ElevenLabs cloud selected':'● Local speech engine'
-  })
- }
-}
-addCloud().catch(console.warn)
