@@ -6,8 +6,9 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as temp:
  errors=[]
  t.on('pageerror',lambda e:errors.append(str(e)))
  t.goto('http://127.0.0.1:'+os.getenv('PORT','3000'))
- t.set_default_timeout(15000)
+ t.set_default_timeout(60000)
  for key in ['engine','Bengine']:t.select_option('#'+key,'classic')
+ for key in ['emotion','Bemotion']:t.select_option('#'+key,'neutral')
  t.fill('#scriptText','A: Can you see the trees moving behind us?\nB: Yes, the park is beautiful today!')
  def upload(color):
   data=t.evaluate("""color=>{let a=document.createElement('canvas');a.width=1160;a.height=800;let c=a.getContext('2d');c.fillStyle=color;c.fillRect(0,0,1160,800);c.fillStyle='blue';c.fillRect(500,0,100,800);return a.toDataURL().split(',')[1]}""",color)

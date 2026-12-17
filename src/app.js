@@ -191,7 +191,7 @@ function direction(text,prefix,line){
  const strength=+$(prefix+'strength').value/100
  const scale=x=>1+strength*(x-1)
  const rate=Math.min(220,Math.max(100,Math.round(+$('rate').value*scale(pace))))
- return {text,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
+ return {text,mood,power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
 }
 // Map phoneme timestamps through the same continuous playhead used for audio.
 function express(clip,{strength,curve,gain}){
@@ -237,6 +237,72 @@ for(const prefix of ['','B']){
 const guidance=document.createElement('small')
 guidance.textContent='Override one line with A: [curious] Really? or B: [excited] Yes! Tags stay out of captions. Auto follows punctuation. Neutral keeps the original voice.'
 $('scriptText').after(guidance)
+
+const actingLabel=document.createElement('label')
+actingLabel.innerHTML='<input id="acting" type="checkbox" checked> Expressive gestures &amp; walking'
+$('motion').closest('label').after(actingLabel)
+// Pace change, foot lift, tilt, gaze height, eye opening, brow slope, arm reach, torso lean.
+const manner={
+ neutral:[0,0,2,0,0,0,32,1],
+ happy:[.07,7,4,-2,-.12,0,65,2],
+ excited:[.2,12,4,-3,.12,0,92,3],
+ surprised:[-.14,2,-6,-3,.21,0,105,-5],
+ curious:[-.07,1,8,-2,.1,-2,73,3],
+ sad:[-.26,-14,5,6,-.25,-7,0,2],
+ calm:[-.12,-8,2,1,-.08,0,20,0],
+ angry:[.11,-5,2,1,-.29,9,60,5]
+}
+for(const leg of document.querySelectorAll('article .bounce > .hat')){
+ if(!leg.closest('svg').querySelector('.stride'))continue
+ const head=document.createElementNS(leg.namespaceURI,'g')
+ head.classList.add('actingHead')
+ const parent=leg.parentNode
+ while(leg.nextSibling)head.append(leg.nextSibling)
+ head.prepend(leg)
+ parent.append(head)
+ head.querySelector('.features').insertAdjacentHTML('beforeend','<path class="brows" stroke="#28233c" stroke-width="5" stroke-linecap="round" fill="none"/>')
+}
+// Integrate a smooth speed envelope so seeking and recording reproduce each footfall.
+function walkClock(seconds){
+ if(!$('acting').checked)return seconds
+ let distance=seconds
+ for(const line of turns){
+  if(seconds*1000<=line.start)break
+  const length=(line.end-line.start)/1000
+  const u=Math.min(1,(seconds-line.start/1000)/length)
+  distance+=line.power*manner[line.mood][0]*length*(u-Math.sin(2*Math.PI*u)/(2*Math.PI))
+ }
+ return distance
+}
+function performancePose(index){
+ const line=turns.find(v=>v.start<=pos*1000&&pos*1000<v.end)
+ if(!line||!buffer||!$('motion').checked||!$('acting').checked)return null
+ const speaking=line.who===index
+ const elapsed=pos*1000-line.start
+
+ const ease=v=>Math.sin(Math.PI/2*Math.max(0,Math.min(1,v)))**2
+ const amount=line.power*ease((elapsed-(speaking?0:150))/200)*ease((line.end-pos*1000)/220)
+ const mood=speaking?line.mood:({angry:'surprised',excited:'happy',curious:'curious',sad:'sad'}[line.mood]||'neutral')
+ const [,lift,tilt,gaze,open,slope,reach,lean]=manner[mood]
+ const side=Math.sign(spots[1-index].x-spots[index].x)||1
+ const pulse=(center,width)=>Math.exp(-(((elapsed-center)/width)**2))
+ const accent=speaking?Math.max(...line.beats.map(t=>pulse(t,185))):pulse((line.end-line.start)*.72,155)
+ const a=amount*(speaking?1:.59)
+ return {amount:a,curve:a*({sad:-16,angry:-11,happy:6,excited:6}[mood]||0),lift:a*lift,tilt:side*a*tilt*(.72+.28*accent),down:a*(gaze+accent*(speaking?3:7)),
+  gaze:a*gaze,open:1+a*open,slope:slope*a,brow:a*(mood==='angry'?5:-5),
+  ask:mood==='curious'?a*8:0,lean:side*a*lean,reach:speaking?a*reach*(.55+.45*accent):0,
+  side,both:['excited','surprised'].includes(mood),swing:1+a*lift/25}
+}
+function actFace(rig,p){
+ const head=rig.querySelector('.actingHead')
+ head.setAttribute('transform',p?'translate(0 '+p.down+') rotate('+p.tilt+' 170 197)':'')
+ const brows=head.querySelector('.brows')
+ if(!p){brows.setAttribute('d','');return}
+ const y=105+p.brow
+ const scale=Math.min(1,p.amount*4)
+ brows.setAttribute('transform','translate(0 '+y+') scale(1 '+scale+') translate(0 '+(-y)+')')
+ brows.setAttribute('d','M120 '+(y-p.slope-p.ask)+' q12 -5 25 '+(2*p.slope)+' M195 '+(y+p.slope)+' q13 -5 25 '+(-2*p.slope))
+}
 
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
@@ -291,16 +357,17 @@ function animateAvatar(t,m,source){
   const beat=source?Math.abs(Math.sin(pos*6)):0
   const lean=sway*(source?2:1)
   rig.querySelector('.bounce').setAttribute('transform','translate(0 '+(-m*(beat*6+2*Math.sin(t*2)))+') rotate('+lean+' 170 260)')
-  if(rig.querySelector('.stride'))stride(rig,index)
+  const p=rig.querySelector('.stride')?performancePose(index):null
+  if(rig.querySelector('.stride')){stride(rig,index,p);actFace(rig,p)}
   rig.querySelector('.hat').setAttribute('transform','rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
-  rig.querySelector('.blink').setAttribute('transform','translate(0 145) scale(1 '+Math.min(1,.08+Math.abs(t%3.8-2)*11)+') translate(0 -145)')
-  for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+7*yaw+' 0)')
+  rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.open??1))+') translate(0 -134)')
+  for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+6*yaw+' '+(p?.gaze||0)+')')
  }
  $('picture').setAttribute('transform','rotate('+sway+' 300 390)')
 }
 
-function pose(ms){
+function pose(ms,p){
  let i=events.findLastIndex(e=>e.t<=ms)
  const a=events[i]||{name:'Rest',t:-200},b=events[i+1]
  let [w,h]=poses[a.name],tongue=+(a.name==='Tongue')
@@ -309,7 +376,7 @@ function pose(ms){
   const f=mix*mix*(3-2*mix),[x,y]=poses[b.name]
   w+=(x-w)*f;h+=(y-h)*f;tongue+=(+(b.name==='Tongue')-tongue)*f
  }
- const top=-h*.28+5-h*.15
+ const top=-h*.28+5-h*.15+(p?.curve||0)*Math.max(0,1-h/15)
  const path='M-'+w+' 0 Q0 '+2*top+' '+w+' 0 Q0 '+2*(top+h)+' -'+w+' 0Z'
  for(const id of ['mouth','mask'])$(id).setAttribute('d',path)
  $('teeth').setAttribute('y',top-4)
@@ -342,7 +409,7 @@ return (t,m,ms)=>{
  $('custom').style.transform='perspective(650px) rotateY('+(yaw*25)+'deg)'
 
  const source=ms>=0
- pose(ms)
+ pose(ms,$($('avatar').value).querySelector('.stride')?performancePose(index):null)
  $('eyes').setAttribute('transform','translate(0 203) scale(1 '+Math.min(1,.08+Math.abs(t%3.8-2)*11)+') translate(0 -203)')
  $('bodyRig').setAttribute('transform','translate(0 '+m*3*Math.sin(t*1.8)+') rotate('+m*1.5*Math.sin(t)+' 300 430)')
  $('head').setAttribute('transform','rotate('+m*(2*Math.sin(t*1.6)+(source?2.2*Math.sin(pos*6):0))+' 300 330)')
@@ -389,7 +456,18 @@ async function renderDialogue(text){
    samples[j]=raw[n]+((raw[n+1]??raw[n])-raw[n])*(k-n)
   }
   const start=total/22.05,end=(total+samples.length)/22.05
-  turns.push({who,start,end,text:style.text.trim()})
+  // Pick the strongest speech energy in each phrase for a hand beat.
+  const beats=[]
+  for(let j=0;j<samples.length;j+=26460){
+   let best=0,peak=j
+   for(let k=j;k<Math.min(samples.length,j+26460);k+=882){
+    let energy=0
+    for(let n=k;n<Math.min(k+882,samples.length);n+=4)energy+=samples[n]**2
+    if(energy>best){best=energy;peak=k}
+   }
+   if(best&&(!beats.length||peak/22.05-beats.at(-1)>500))beats.push(peak/22.05)
+  }
+  turns.push({who,start,end,text:style.text.trim(),mood:style.mood,power:style.power,beats})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -455,7 +533,7 @@ function layout(){
   const walker=!!svg?.querySelector('.stride')
   const solo=mode==='solo'
   const base=solo||split?94:walker?61:50
-  const limit=box?98*stage.clientHeight*box.width/(stage.clientWidth*box.height)/(split?2:1):98
+  const limit=box?(walker?91:98)*stage.clientHeight*box.width/(stage.clientWidth*box.height)/(split?2:1):98
   const requested=base*percent/100
   el.style.width=Math.min(98,limit,requested)+'%'
   $(key+'Value').value=percent+'%'+(parseFloat(el.style.width)+.1<requested?' · fitted':'')
@@ -723,7 +801,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Video 2.7'
+document.querySelector('h1').textContent='Animation studio · Expressive 2.8'
 function measureGait(){
  if(!walking()||!buffer)return null
  const scales=nodes.map(node=>{
@@ -733,11 +811,11 @@ function measureGait(){
  })
  const visible=scales.filter(Boolean)
  if(!visible.length)return null
- const duration=buffer.duration
+ const duration=walkClock(buffer.duration)
  const cadence=Math.max(2.08,parkSpeed/(112*Math.min(...visible)))
  const intervals=Math.max(1,Math.ceil(duration*cadence-.35))
  const period=duration/intervals
- const time=Math.min(intervals,pos/period)+.5
+ const time=Math.min(intervals,walkClock(pos)/period)+.5
  const step=Math.floor(time)
  const first=step===0,last=step===intervals
  const fraction=first?(time-.5)*2:last?(time-step)*2:time-step
@@ -745,17 +823,17 @@ function measureGait(){
  const partial=first||last
  const progress=u*u*(3-2*u)
  return {scales,step,intervals,first,last,u,partial,progress,
-  length:parkSpeed*period,scroll:parkSpeed*pos}
+  length:parkSpeed*period,scroll:parkSpeed*walkClock(pos)}
 }
-function stride(rig,index){
+function stride(rig,index,p){
  const g=gait
  const active=g&&g.scales[index]&&pos>0&&pos<buffer.duration
  const u=active?g.u:0
  const lift=Math.sin(Math.PI*u)**2
  const weight=!active?0:g.first?g.progress:g.last?1-g.progress:1
- const bob=-6*lift*(active&&g.partial ? .55:1)
- const lean=active?2.5*Math.cos(Math.PI*(g.step+u))*weight:0
- if(active)rig.querySelector('.bounce').setAttribute('transform','translate(0 '+bob+') rotate('+lean+' 170 254)')
+ const bob=-(6+(p?.lift||0)*.25)*lift*(active&&g.partial ? .55:1)
+ const lean=(active?2.5*Math.cos(Math.PI*(g.step+u))*weight:0)+(p?.lean||0)
+ if(active||p)rig.querySelector('.bounce').setAttribute('transform','translate(0 '+bob+') rotate('+lean+' 170 254)')
  rig.querySelector('.tail')?.setAttribute('transform','rotate('+(-4*lean)+' 134 257)')
  rig.querySelectorAll('.stride').forEach((leg,i)=>{
   const side=i?1:-1
@@ -773,12 +851,14 @@ function stride(rig,index){
    const closing=g.step>finalSwing?1:g.step===finalSwing?g.progress:0
    spread=opening+closing
   }
-  const x=hip+dx+side*16*spread,y=322+side*6-up*30
-  const knee=(hip+x)*.5+6+up*23
+  const x=hip+dx+side*16*spread,y=322+side*6-up*(30+(p?.lift||0))
+  const knee=(hip+x)*.5+6+up*(23+(p?.lift||0)*.5)
   leg.querySelector('.leg').setAttribute('d','M'+hip+' '+(248+bob)+' L'+knee+' '+((y+248+bob)/2)+' L'+x+' '+y)
   leg.querySelector('.leg').setAttribute('stroke',i?'#28233c':'#544e70')
   leg.querySelector('.boot').setAttribute('transform','translate('+x+' '+y+') rotate('+(up*(26-48*u))+') scale(.88 1)')
-  rig.querySelectorAll('.arm')[i].setAttribute('transform','rotate('+(-12*side+dx*.81)+' '+(i?225:115)+' 202)')
+  const gesture=p&&(p.both||side===p.side)?p.reach:0
+  const swing=dx*.81*(p?.swing??1)*(1-gesture/110)
+  rig.querySelectorAll('.arm')[i].setAttribute('transform','rotate('+(-side*(12+gesture)+swing)+' '+(i?225:115)+' 202)')
  })
 }
 const duoLabel=document.createElement('label')
