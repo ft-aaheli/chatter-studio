@@ -1080,7 +1080,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 4.2 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 4.3 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1274,13 +1274,81 @@ captionControls.style.cssText='margin:16px 0;border:1px solid #dfdced;border-rad
 captionControls.innerHTML=`
  <legend style="font-weight:700;font-size:14px">On-screen text</legend>
  <label style="margin-top:0"><input id="subtitles" type="checkbox"> Spoken captions</label>
- <label><input id="showHook" type="checkbox"> Opening story hook</label>
+ <label><input id="showHook" type="checkbox"> Timed story hooks</label>
  <div id="hookSettings" hidden>
-  <input id="hookText" type="text" aria-label="Story hook text" maxlength="60" placeholder="Why did we pass this tree twice?" style="width:100%;padding:10px;border:1px solid #cbc7df;border-radius:8px;font:inherit">
-  <label>Show for <select id="hookSeconds"><option value="2">2 seconds</option><option value="3" selected>3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option></select></label>
+  <style>
+   #hookSettings .hookRow{margin:9px 0;padding:10px;background:#f6f5fc;border-radius:10px}
+   #hookSettings .hookRow label{margin:0;font-size:13px}
+   #hookSettings .hookRow input:not([type=checkbox]){width:100%;min-width:0;padding:8px;border:1px solid #ccc8e1;border-radius:7px;font:14px system-ui}
+   #hookSettings .hookRow input[type=text]{margin:7px 0}
+   #hookSettings .hookTimes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+   #hookSettings .hookRow button{background:transparent;color:#5036c4;width:auto;padding:2px;margin:0;font-size:12px}
+   #hookSettings .hookRow button:disabled{cursor:default;color:#716989}
+   #hookSettings .hookRow input:invalid{border-color:#b54617}
+  </style>
+  <small>Fill up to five hooks. Leave unused rows blank. Times are in seconds from the start of the video.</small>
+  <div id="hookRows"></div>
+  <small id="hookNote" role="status" style="display:block;margin:8px 0"></small>
+  <strong style="font-size:13px">Style for all hooks</strong>
  </div>`
 $('scriptText').after(captionControls)
-$('showHook').onchange=()=>{$('hookSettings').hidden=!$('showHook').checked}
+const hookSlots=Array.from({length:5},(_,i)=>{
+ const n=i+1,k=i?n:''
+ const row=document.createElement('div')
+ row.className='hookRow'
+ row.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center">
+ <label><input type="checkbox" id="hookOn${n}" checked> Hook ${n}</label>
+ <button type="button" disabled title="Generate speech first, then jump to this hook">Go to start</button></div>
+ <input id="hookText${k}" type="text" aria-label="Hook ${n} text" maxlength="60" placeholder="${i?'Optional hook':'Opening question'}">
+ <div class="hookTimes">
+ <label>Start (s)<input id="hookStart${n}" type="number" min="0" step="0.1" value="${i*5}" required></label>
+ <label>Duration (s)<input id="hookSeconds${k}" type="number" min="0.1" step="0.1" value="3" required></label>
+ </div>`
+ $('hookRows').append(row)
+ const slot={n,on:$('hookOn'+n),text:$('hookText'+k),start:$('hookStart'+n),duration:$('hookSeconds'+k),jump:row.querySelector('button')}
+ slot.jump.onclick=()=>{
+  if(!buffer||take||loading||slot.jump.disabled)return
+  stop()
+  $('seek').value=slot.start.value
+  $('seek').dispatchEvent(new Event('input'))
+ }
+ return slot
+})
+const hookDefaults=Object.fromEntries([...$('hookRows').querySelectorAll('input')].map(e=>[e.id,e.type==='checkbox'?e.checked:e.value]))
+let hookSchedule=[],hookBuffer,hookBusy
+function scheduleHooks(){
+ hookBuffer=buffer;hookBusy=!!(loading||take)
+ const notes=[]
+ hookSchedule=[]
+ for(const s of hookSlots){
+  s.jump.disabled=true
+  const text=s.text.value.trim()
+  if(!s.on.checked||!text)continue
+  if(!s.start.validity.valid||!s.duration.validity.valid){
+   notes.push('Hook '+s.n+' needs a valid start and duration. Use tenths of a second.')
+   continue
+  }
+  const start=Math.round(s.start.valueAsNumber*10)*100
+  const end=start+Math.round(s.duration.valueAsNumber*10)*100
+  if(buffer&&start>=buffer.duration*1000){notes.push('Hook '+s.n+' starts after the video ends.');continue}
+  s.jump.disabled=!buffer||hookBusy
+  hookSchedule.push({start,end,text,n:s.n})
+ }
+ hookSchedule.sort((a,b)=>a.start-b.start||a.n-b.n)
+ for(let i=1;i<hookSchedule.length;i++){
+  const a=hookSchedule[i-1],b=hookSchedule[i]
+  if(a.end>b.start){
+   notes.push(a.start===b.start?'Hook '+b.n+' replaces hook '+a.n+' at the same time.':'Hook '+a.n+' ends when hook '+b.n+' starts.')
+   a.end=b.start
+  }
+ }
+ $('hookNote').textContent=notes.join(' ')||'Generate speech to use Go to start. A later hook replaces an earlier one.'
+ $('hookNote').style.color=notes.length?'#944310':'#514c64'
+}
+$('hookRows').addEventListener('input',scheduleHooks)
+$('hookRows').addEventListener('change',scheduleHooks)
+$('showHook').onchange=()=>{$('hookSettings').hidden=!$('showHook').checked;scheduleHooks()}
+scheduleHooks()
 const textBoxes=new Map()
 let styleRevision=0
 function stylePanel(id,title,top){
@@ -1370,7 +1438,8 @@ function drawTextLayer(){
  const w=trail.width,h=trail.height,unit=Math.min(w,h)
  const now=pos*1000
  const turn=$('subtitles').checked&&buffer&&turns.find(t=>t.speechStart<=now&&now<t.end&&t.text)
- const hook=$('showHook').checked&&pos<+$('hookSeconds').value?$('hookText').value.trim():''
+ if(hookBuffer!==buffer||hookBusy!==!!(loading||take))scheduleHooks()
+ const hook=$('showHook').checked?(hookSchedule.find(h=>now>=h.start&&now<h.end)?.text||''):''
  const size=Math.round(unit*.057*$('subScale').value/100)
  let caption=''
  if(turn){
@@ -1835,7 +1904,7 @@ async function saveProject(download){
 const check=ok=>{if(!ok)throw Error('Invalid or incompatible project. Choose a Chatter Studio .chatter file.')}
 async function restore(p,local){
  check(p?.format==='Chatter Studio'&&p.version===1&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80)
- const v=p.settings
+ const v={...hookDefaults,...p.settings}
  check(v&&['solo','duet'].every(k=>typeof p.scripts?.[k]==='string'&&p.scripts[k].length<=4000))
  check(Array.isArray(p.images)&&p.images.length===3&&['0','1','2','3','4','5','6','7','8','9','10'].includes(p.scene))
  check(Array.isArray(p.positions)&&p.positions.length===3)

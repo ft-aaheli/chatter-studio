@@ -18,3 +18,9 @@ The browser library uses IndexedDB. Clearing site data, switching browser profil
 - Stage framing, walking background, uploaded scenery, captions and opening hook styling.
 
 The file contains your original images and dialogue in readable form. Keep it private if they are sensitive. The receiving installation must have compatible speech models. Generated audio, video and the playhead are excluded. If a selected voice is unavailable, the studio displays a warning and uses an available voice.
+
+## Timed story hooks in 4.3
+
+Under On-screen text, enable Timed story hooks. Fill one to five rows. Each has a start time from the beginning and a duration, both in seconds with tenths supported. Blank or unchecked rows stay off. After generating speech, use Go to start to pause and inspect a hook. If two hooks overlap, the later one replaces the earlier one. For equal starts the higher numbered row wins.
+
+The five hooks share the title position, size, colors and background opacity. Spoken captions remain independent. Save the project or download a new copy after editing. A project from 4.1 or 4.2 keeps its original opening hook in row one. Check timing again after changing the script or speed.

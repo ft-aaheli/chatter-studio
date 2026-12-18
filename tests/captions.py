@@ -14,7 +14,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     assert layer.is_hidden()
     page.check('#showHook')
     page.fill('#hookText','Can you spot the trick?')
-    page.select_option('#hookSeconds','2')
+    page.fill('#hookSeconds','2')
     layer.wait_for(state='visible')
     page.uncheck('#showHook')
     layer.wait_for(state='hidden')
