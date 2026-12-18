@@ -22,6 +22,12 @@ def symbols(phone, uk):
 # Pitch offsets in semitones. The model supplies its own base pitch and stress.
 # Final values are stressed vowel length, punctuation duration, and loudness.
 DELIVERY={
+    'mysterious':([-0.45, -1.15, -1.65, -0.55, 0.65], 1.16, 1.36, 0.88),
+    'stunned':([2.95, 1.9, 0.25, -1.25, 0.85], 1.26, 1.41, 1.04),
+    'explaining':([0.15, 0.95, 0.15, 0.7, -0.2, -1.15], 1.09, 1.11, 1),
+    'dreaming':([0.2, 1.6, 0.65, 1.95, 0.8, 0.15], 1.2, 1.25, 0.92),
+    'laughing':([1.3, 2.15, 0.65, 1.45, 0.3, -0.1], 1.08, 0.95, 1.04),
+
     'confused':([0.35, -1, 0.85, -0.55, 1.65], 1.16, 1.32, 0.97),
     'nervous':([0.35, 1.6, 0.15, 1.8, 0.3], 1.03, 1.27, 0.93),
     'scared':([2.4, 0.65, 2.3, 1.2, 1.85], 1.1, 1.26, 0.98),

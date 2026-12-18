@@ -173,6 +173,12 @@ $('Bavatar').value='riff'
 $('Bengine').value='warm'
 // Delivery profiles: pace, pitch contour (semitones), gain, turn gap (ms).
 const delivery={
+ mysterious:[0.9, [-0.45, -1.15, -1.65, -0.55, 0.65], 0.88, 390],
+ stunned:[0.88, [2.95, 1.9, 0.25, -1.25, 0.85], 1.04, 445],
+ explaining:[0.97, [0.15, 0.95, 0.15, 0.7, -0.2, -1.15], 1, 255],
+ dreaming:[0.89, [0.2, 1.6, 0.65, 1.95, 0.8, 0.15], 0.92, 395],
+ laughing:[1.04, [1.3, 2.15, 0.65, 1.45, 0.3, -0.1], 1.04, 200],
+
  confused:[0.92, [0.35, -1, 0.85, -0.55, 1.65], 0.97, 360],
  nervous:[1.08, [0.35, 1.6, 0.15, 1.8, 0.3], 0.93, 305],
  scared:[1.07, [2.4, 0.65, 2.3, 1.2, 1.85], 0.98, 350],
@@ -207,7 +213,7 @@ const delivery={
  angry:[1.025,[-.6,1.25,.25,.5,-2.3],1.34,170]
 }
 const interjections=Object.entries({"celebration":"hurray|hooray|yay|woohoo|woo-hoo|yippee|bravo","amazement":"wow|whoa|gosh|goodness","thinking":"hmm|um|uh|er|well","pain":"ouch|ow|agh","mistake":"oops|whoops","realization":"aha|bingo","relief":"phew|whew","disgust":"yuck|ew","annoyance":"ugh|humph","sad":"alas","sympathy":"aw|aww|oh no|oh dear","surprised":"oh"}).flatMap(([mood,list])=>list.split('|').map(word=>[word,mood])).sort((a,b)=>b[0].length-a[0].length)
-const aliases={excitement:'excited',anger:'angry',joy:'celebration',surprise:'surprised',hesitation:'thinking',discomfort:'pain',mistakes:'mistake',realisation:'realization',relieved:'relief',annoyed:'annoyance',sorrow:'sad',
+const aliases={mystery:'mysterious',explain:'explaining',dreamy:'dreaming',daydreaming:'dreaming',astonished:'stunned',excitement:'excited',anger:'angry',joy:'celebration',surprise:'surprised',hesitation:'thinking',discomfort:'pain',mistakes:'mistake',realisation:'realization',relieved:'relief',annoyed:'annoyance',sorrow:'sad',
  confusion:'confused',puzzled:'confused',bewildered:'confused',perplexed:'confused',unsure:'confused',
  fear:'scared',afraid:'scared',frightened:'scared',terrified:'scared',anxious:'nervous',nervousness:'nervous',
  embarrassment:'embarrassed',shy:'embarrassed',disappointment:'disappointed',pride:'proud',sarcasm:'sarcastic',
@@ -332,7 +338,7 @@ function express(clip,{strength,curve,gain,mood}){
  return out.subarray(0,j)
 }
 async function speakLine(style,engine,language,line){
- const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text,engine,language,mood:style.mood,strength:style.strength,rate:style.rate})})
+ const response=await fetch('/speech',{method:'POST',body:JSON.stringify({text:style.text.replace(/₹\s*([\d,]+(?:\.\d+)?(?:\s+(?:lakh|crore)s?)?)/gi,'$1 rupees'),engine,language,mood:style.mood,strength:style.strength,rate:style.rate})})
  if(!response.ok)throw Error('Speech failed on line '+line)
  const clip=await response.json()
  return {samples:express(clip,clip.nativeProsody?{strength:0}:style),rate:clip.rate,events:clip.events,lead:0}
@@ -357,15 +363,22 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Unknown tags are flagged and skipped. Try [confused], [nervous], [proud], [playful] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Try [mysterious], [stunned], [explaining], [dreaming] or [laughing] for smiling speech. Unknown tags are flagged and skipped. Try [confused], [nervous], [proud], [playful] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
 actingLabel.innerHTML='<input id="acting" type="checkbox" checked> Expressive gestures &amp; walking'
 $('motion').closest('label').after(actingLabel)
 // Pace change, foot lift, tilt, gaze height, eye opening, brow slope, arm reach, torso lean.
-const reactionHands={confused:'head',nervous:'clasp',scared:'mouth',embarrassed:'head',disappointed:'fold',proud:'present',playful:'wave',sarcastic:'fold',"celebration":"cheer","amazement":"mouth","thinking":"chin","pain":"head","mistake":"mouth","realization":"present","relief":"clasp","disgust":"mouth","annoyance":"fold","sympathy":"clasp"}
-const basePose={confused:'skeptical',nervous:'worried',scared:'surprised',embarrassed:'worried',disappointed:'sad',proud:'confident',playful:'happy',sarcastic:'skeptical',"celebration":"excited","amazement":"surprised","thinking":"curious","pain":"sad","mistake":"worried","realization":"confident","relief":"calm","disgust":"skeptical","annoyance":"angry","sympathy":"worried"}
+const reactionHands={mysterious:'chin',stunned:'mouth',explaining:'present',dreaming:'clasp',laughing:'talk',confused:'head',nervous:'clasp',scared:'mouth',embarrassed:'head',disappointed:'fold',proud:'present',playful:'wave',sarcastic:'fold',"celebration":"cheer","amazement":"mouth","thinking":"chin","pain":"head","mistake":"mouth","realization":"present","relief":"clasp","disgust":"mouth","annoyance":"fold","sympathy":"clasp"}
+const basePose={mysterious:'skeptical',stunned:'surprised',explaining:'neutral',dreaming:'calm',laughing:'happy',confused:'skeptical',nervous:'worried',scared:'surprised',embarrassed:'worried',disappointed:'sad',proud:'confident',playful:'happy',sarcastic:'skeptical',"celebration":"excited","amazement":"surprised","thinking":"curious","pain":"sad","mistake":"worried","realization":"confident","relief":"calm","disgust":"skeptical","annoyance":"angry","sympathy":"worried"}
+const storyPoses={
+ mysterious:[-.15,-4,6,1,-.19,0,32,6],
+ stunned:[-.22,-6,-9,-4,.25,0,95,-7],
+ explaining:[-.03,1,2,0,.03,0,65,2],
+ dreaming:[-.18,-5,-7,-7,-.08,0,20,-2],
+ laughing:[.1,5,-5,-2,-.1,0,45,1]
+}
 const manner={
  neutral:[0,0,2,0,0,0,32,1],
  happy:[.07,7,4,-2,-.12,0,65,2],
@@ -406,7 +419,7 @@ function walkClock(seconds){
   if(seconds*1000<=line.start)break
   const length=(line.end-line.start)/1000
   const u=Math.min(1,(seconds-line.start/1000)/length)
-  distance+=line.power*manner[basePose[line.mood]||line.mood][0]*length*(u-Math.sin(2*Math.PI*u)/(2*Math.PI))
+  distance+=line.power*(storyPoses[line.mood]||manner[basePose[line.mood]||line.mood])[0]*length*(u-Math.sin(2*Math.PI*u)/(2*Math.PI))
  }
  return distance
 }
@@ -419,8 +432,8 @@ function performancePose(index){
  const ease=v=>Math.sin(Math.PI/2*Math.max(0,Math.min(1,v)))**2
  const delay=speaking?0:Math.min(165,duration*.2)
  const amount=ease((elapsed-delay)/Math.min(170,duration*.3))*ease((line.end+115-now)/215)
- const mood=speaking?(basePose[line.mood]||line.mood):({confused:'curious',nervous:'worried',scared:'worried',embarrassed:'calm',disappointed:'sad',proud:'happy',playful:'happy',sarcastic:'curious',celebration:'happy',amazement:'curious',thinking:'curious',pain:'worried',mistake:'surprised',realization:'happy',relief:'happy',disgust:'skeptical',annoyance:'serious',sympathy:'calm',confident:'curious',serious:'serious',skeptical:'curious',worried:'worried',angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
- const [,lift,tilt,gaze,open,slope,,lean]=manner[mood]
+ const mood=speaking?(basePose[line.mood]||line.mood):({mysterious:'curious',stunned:'worried',explaining:'curious',dreaming:'happy',laughing:'happy',confused:'curious',nervous:'worried',scared:'worried',embarrassed:'calm',disappointed:'sad',proud:'happy',playful:'happy',sarcastic:'curious',celebration:'happy',amazement:'curious',thinking:'curious',pain:'worried',mistake:'surprised',realization:'happy',relief:'happy',disgust:'skeptical',annoyance:'serious',sympathy:'calm',confident:'curious',serious:'serious',skeptical:'curious',worried:'worried',angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
+ const [,lift,tilt,gaze,open,slope,,lean]=speaking&&storyPoses[line.mood]||manner[mood]
  const side=Math.sign(spots[1-index].x-spots[index].x)||1
  const pulse=(center,width)=>Math.exp(-(((elapsed-center)/width)**2))
  const accent=speaking?Math.max(0,...line.beats.map(t=>pulse(t,145))):pulse(duration*.72,145)
@@ -428,8 +441,8 @@ function performancePose(index){
  const no=/\b(no|never|nope|don't|can't)\b/i.test(line.text)
  const yes=/\b(yes|exactly|absolutely|sure)\b/i.test(line.text)
  const shake=speaking&&no?7*Math.sin(elapsed*.019)*pulse(360,325):0
- const nod=(!speaking||yes)?8*accent:mood==='confident'?6*pulse(440,230):0
- return {mood,speaking,duration,power:line.power,action:speaking?(line.action||reactionHands[line.mood]):null,amount:a,accent,elapsed,curve:a*((speaking&&({sympathy:5,relief:8,disgust:-18,celebration:14,amazement:4}[line.mood]))||{confident:10,serious:-4,skeptical:-7,worried:-16,sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
+ const nod=speaking&&line.mood==='laughing'?4*Math.sin(elapsed*.021)*pulse(390,380):speaking&&line.mood==='explaining'?4*accent:(!speaking||yes)?8*accent:mood==='confident'?6*pulse(440,230):0
+ return {mood,speaking,duration,power:line.power,action:speaking?(line.action||reactionHands[line.mood]):null,amount:a,accent,elapsed,curve:a*((speaking&&({laughing:15,dreaming:8,mysterious:3,sympathy:5,relief:8,disgust:-18,celebration:14,amazement:4}[line.mood]))||{confident:10,serious:-4,skeptical:-7,worried:-16,sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
   lift:a*lift,tilt:a*(side*tilt*(.8+.2*accent)+shake),down:a*(gaze+nod),
   gaze:a*gaze,open:1+a*open,slope:slope*a,lean:side*a*lean,side,swing:1+a*lift/25}
 }
@@ -699,7 +712,7 @@ async function renderDialogue(text){
  let total=0
  events=[];turns=[]
  for(const [i,line] of lines.entries()){
-  if(!line.trim())continue
+  if(!line.trim()||(mode==='duet'&&/^\s*#{1,6}\s+/.test(line)))continue
   if(mode!=='solo'&&/^\s*(?:\[[^\]]*\]\s*)+$/.test(line)){
    warnTag(i+1,'Skipped direction without a speaker or dialogue: '+line.trim())
    continue
@@ -791,6 +804,7 @@ function splitView(){
 }
 const spot=i=>mode==='solo'?single:spots[i]
 function layout(){
+ if(!stage.clientWidth||!stage.clientHeight)return
  nodes.forEach((el,i)=>{
   if(mode==='solo'&&i)return
   const key=i?'Bsize':'size'
@@ -1066,7 +1080,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 4.1 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 4.2 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1731,6 +1745,7 @@ const voicesLoaded=addEnglishVoices().catch(console.warn)
 const projectBar=document.createElement('div')
 projectBar.id='projects'
 projectBar.innerHTML=`<style>
+aside,#movementTrack,#moves,#moves>div,#moves span{min-width:0}
 aside span{position:static;padding:0;background:none}
 #projects{padding:14px 16px;background:white;border:1px solid #dedceb;border-radius:15px;margin-bottom:16px}
 #projects .projectRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -1823,7 +1838,11 @@ async function restore(p,local){
  const v=p.settings
  check(v&&['solo','duet'].every(k=>typeof p.scripts?.[k]==='string'&&p.scripts[k].length<=4000))
  check(Array.isArray(p.images)&&p.images.length===3&&['0','1','2','3','4','5','6','7','8','9','10'].includes(p.scene))
- check(Array.isArray(p.positions)&&p.positions.length===3&&p.positions.every(a=>typeof a?.manual==='boolean'&&[a.x,a.y].every(x=>Number.isFinite(x)&&x>=0&&x<=1)))
+ check(Array.isArray(p.positions)&&p.positions.length===3)
+ for(const [i,a] of p.positions.entries()){
+  if(a?.manual===false&&(a.x===null||a.y===null))Object.assign(a,{x:[.25,.75,.5][i],y:.5})
+ }
+ check(p.positions.every(a=>typeof a?.manual==='boolean'&&[a.x,a.y].every(x=>Number.isFinite(x)&&x>=0&&x<=1)))
  check(Array.isArray(p.mouths)&&p.mouths.length===2&&p.mouths.every(a=>[a?.x,a?.y].every(x=>Number.isFinite(x)&&x>=0&&x<=600)))
  check([0,1].includes(p.front)&&v.scenery===(p.images[2]?'upload':p.scene))
  const missing=[]
