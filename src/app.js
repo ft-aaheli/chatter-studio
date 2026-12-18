@@ -542,6 +542,8 @@ function gestureArm(arm,i,dx,p){
  palm.firstElementChild.setAttribute('d',palmPath(open))
  palm.lastElementChild.setAttribute('d','M-12 '+(-6+open*2)+' Q-6 -6 -5 0')
 }
+const artwork=[]
+let pendingUploads=0
 function actor(prefix){
  const $=id=>document.getElementById(id==='status'?id:prefix+id)
 let x=300,y=200,iw=400,ih=400
@@ -565,7 +567,13 @@ $('file').onchange=async e=>{
  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>12582912)return alert('Choose a PNG, JPEG or WebP up to 12 MB.')
  const img=new Image()
  img.src=URL.createObjectURL(file)
- try{await img.decode()}catch{URL.revokeObjectURL(img.src);return alert('Could not read this image.')}
+ pendingUploads++
+ try{await img.decode()}catch{URL.revokeObjectURL(img.src);return alert('Could not read this image.')}finally{pendingUploads--}
+ installArt(img)
+ $('avatar').value="custom"
+ switchAvatar();place();syncDuo();layout()
+}
+function installArt(img){
  const scale=Math.min(565/img.width,402/img.height)
  iw=img.width*scale;ih=img.height*scale
  const art=$('art')
@@ -577,9 +585,21 @@ $('file').onchange=async e=>{
  $('width').value=reference?13:14
  $('color').value='#ffd09e'
  $('avatar').querySelector('option[value=custom]').disabled=false
- $('avatar').value='custom'
- switchAvatar();place();syncDuo();layout()
 }
+artwork.push({point:()=>({x,y}),restore(img,point){
+ const width=$('width').value,color=$('color').value
+ if(img)installArt(img)
+ else{
+  const art=$('art')
+  if(art.href.baseVal)URL.revokeObjectURL(art.href.baseVal)
+  art.removeAttribute('href')
+  $('avatar').querySelector('option[value=custom]').disabled=true
+  iw=ih=400
+ }
+ x=point.x;y=point.y
+ $('width').value=width;$('color').value=color
+ switchAvatar();place()
+}})
 function position(e){
  const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('picture').getScreenCTM().inverse())
  x=Math.min(300+iw/2,Math.max(300-iw/2,pt.x))
@@ -733,8 +753,12 @@ $('bg').onchange=async e=>{
  const version=++uploadVersion
  const img=new Image()
  img.src=URL.createObjectURL(file)
- try{await img.decode()}catch{URL.revokeObjectURL(img.src);return alert('Invalid image')}
+ pendingUploads++
+ try{await img.decode()}catch{URL.revokeObjectURL(img.src);return alert('Invalid image')}finally{pendingUploads--}
  if(version!==uploadVersion){URL.revokeObjectURL(img.src);return}
+ setBackground(img)
+}
+function setBackground(img){
  if(background)URL.revokeObjectURL(background)
  if(!background){
   previousScene=scenery.value
@@ -1042,7 +1066,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 4.0 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 4.1 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1699,5 +1723,208 @@ async function addEnglishVoices(){
   if(useDefault)select.value=key==='engine'?'kokoro-af_heart':'kokoro-am_michael'
  }
 }
-addEnglishVoices().catch(console.warn)
+let editedDuringStartup=false
+document.addEventListener('input',()=>editedDuringStartup=true,{once:true})
+const voicesLoaded=addEnglishVoices().catch(console.warn)
 
+// Editable projects contain source controls and original artwork. Audio is rebuilt on play.
+const projectBar=document.createElement('div')
+projectBar.id='projects'
+projectBar.innerHTML=`<style>
+aside span{position:static;padding:0;background:none}
+#projects{padding:14px 16px;background:white;border:1px solid #dedceb;border-radius:15px;margin-bottom:16px}
+#projects .projectRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#projects :is(button,select,input){margin:0;font:600 14px system-ui;padding:9px 12px;border-radius:9px;width:auto;max-width:100%}
+#projects :is(input,select){flex:1 1 150px;min-width:0;border:1px solid #ccc8e1;color:#292244;background:white}
+#projects button:not(#saveProject){color:#5139be;background:#eeeaff}
+#projects button:hover{filter:brightness(.94)}
+#projects small{display:block;margin-top:9px;color:#56536b}
+</style><div class="projectRow"><input id="projectName" maxlength="80" aria-label="Project name" placeholder="Project name">
+<button id="saveProject">Save project</button><select id="projectList" aria-label="Saved projects"></select><button id="openProject">Open</button>
+<button id="downloadProject">Download copy</button><button id="importProject">Open file</button>
+<input hidden id="projectFile" type="file" accept=".chatter,.json"></div>
+<small id="projectStatus" role="status">Save in this browser or download a .chatter file with your uploaded images. Change the name to save a new version.</small>`
+document.querySelector('h1').after(projectBar)
+const fields=[...document.querySelectorAll('aside input[id]:not([type=file]),aside select[id],aside textarea[id]')].filter(e=>e.id!=='duo'&&e.id!=='scriptText')
+const titleInput=$('projectName'),library=$('projectList')
+let baseline='',activeName='',busy=false
+function message(text,error=false){
+ $('projectStatus').textContent=text
+ $('projectStatus').style.color=error?'#9a4116':'#206651'
+}
+function snapshot(){
+ return {format:'Chatter Studio',version:1,name:titleInput.value.trim(),
+  scripts:{...scripts,[mode]:$('scriptText').value},
+  settings:Object.fromEntries(fields.map(e=>[e.id,e.type==='checkbox'?e.checked:e.value])),
+  positions:[...spots,single].map(p=>({x:p.x,y:p.y,manual:!!p.manual})),
+  front:nodes[0].style.zIndex==='2'?0:1,
+  mouths:artwork.map(a=>a.point()),scene:background?previousScene:scenery.value,
+  images:[$('art').href.baseVal||null,$('Bart').href.baseVal||null,background||null]}
+}
+function fingerprint(){
+ const p=snapshot()
+ p.positions=p.positions.map(v=>v.manual?v:null)
+ return JSON.stringify(p)
+}
+function dirty(){return baseline&&baseline!==fingerprint()}
+window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue=''}})
+function storage(method,key){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open('chatter-projects',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('scenes',{keyPath:'name'})
+  req.onerror=()=>reject(req.error)
+  req.onsuccess=()=>{
+   const db=req.result,tx=db.transaction('scenes',method==='put'?'readwrite':'readonly')
+   const store=tx.objectStore('scenes')
+   const r=method==='getAllKeys'?store.getAllKeys():store[method](key)
+   tx.oncomplete=()=>{db.close();resolve(r.result)}
+   tx.onabort=()=>{db.close();reject(tx.error)}
+  }
+ })
+}
+async function listProjects(name){
+ const keys=await storage('getAllKeys')
+ library.replaceChildren(new Option(keys.length?'Saved projects':'No saved projects',''),...keys.map(k=>new Option(k,k)))
+ if(keys.includes(name))library.value=name;else if(keys.length===1)library.value=keys[0]
+}
+async function embed(url){
+ if(!url)return null
+ const blob=await (await fetch(url)).blob()
+ return new Promise((resolve,reject)=>{
+  const r=new FileReader()
+  r.onload=()=>resolve(r.result)
+  r.onerror=()=>reject(r.error)
+  r.readAsDataURL(blob)
+ })
+}
+async function saveProject(download){
+ if(!titleInput.value.trim()){setTimeout(()=>titleInput.focus());return message('Enter a project name first.',true)}
+ const p=snapshot()
+ p.images=await Promise.all(p.images.map(embed))
+ if(download){
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:'application/json'}))
+  link.download=p.name.replace(/[^\p{L}\p{N} ._-]/gu,'_')+'.chatter'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+  message('Download requested. Keep the .chatter file and use Open file to edit it later.')
+ }else{
+  if(activeName!==p.name&&(await storage('getAllKeys')).includes(p.name)&&!confirm('Replace the saved project “'+p.name+'”?'))return
+  await storage('put',p)
+  activeName=p.name
+  await listProjects(activeName)
+  message('Saved “'+p.name+'” in this browser. Download copy creates a portable backup.')
+ }
+ baseline=fingerprint()
+}
+const check=ok=>{if(!ok)throw Error('Invalid or incompatible project. Choose a Chatter Studio .chatter file.')}
+async function restore(p,local){
+ check(p?.format==='Chatter Studio'&&p.version===1&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80)
+ const v=p.settings
+ check(v&&['solo','duet'].every(k=>typeof p.scripts?.[k]==='string'&&p.scripts[k].length<=4000))
+ check(Array.isArray(p.images)&&p.images.length===3&&['0','1','2','3','4','5','6','7','8','9','10'].includes(p.scene))
+ check(Array.isArray(p.positions)&&p.positions.length===3&&p.positions.every(a=>typeof a?.manual==='boolean'&&[a.x,a.y].every(x=>Number.isFinite(x)&&x>=0&&x<=1)))
+ check(Array.isArray(p.mouths)&&p.mouths.length===2&&p.mouths.every(a=>[a?.x,a?.y].every(x=>Number.isFinite(x)&&x>=0&&x<=600)))
+ check([0,1].includes(p.front)&&v.scenery===(p.images[2]?'upload':p.scene))
+ const missing=[]
+ for(const el of fields){
+  const id=el.id,value=v[id]
+  if(el.type==='checkbox'){check(typeof value==='boolean');continue}
+  check(typeof value==='string')
+  if(el.tagName==='SELECT'){
+   if(id==='scenery')continue
+   if((id==='avatar'||id==='Bavatar')&&value==='custom'){check(p.images[id==='avatar'?0:1]);continue}
+   if(![...el.options].some(o=>o.value===value)){
+    check(id==='engine'||id==='Bengine')
+    missing.push(id==='engine'?'A':'B')
+    v[id]=el.value
+   }
+  }else{
+   const copy=el.cloneNode()
+   copy.value=value
+   check(copy.value===value&&(el.maxLength<0||value.length<=el.maxLength))
+  }
+ }
+ const images=[]
+ try{
+  for(const data of p.images){
+   if(data===null){images.push(null);continue}
+   check(typeof data==='string'&&data.length<16800000&&/^data:image\/(png|jpeg|webp);base64,/.test(data))
+   const blob=await (await fetch(data)).blob()
+   check(blob.size<=12582912)
+   const img=new Image()
+   img.src=URL.createObjectURL(blob)
+   images.push(img)
+   await img.decode()
+  }
+  if(dirty()&&!confirm('Open “'+p.name+'” and discard unsaved changes?'))return
+  cancelPreview();reset();clearWarnings()
+  if(background)$('clear').onclick()
+  for(const el of fields){
+   if(el.id==='scenery')continue
+   if(el.type==='checkbox')el.checked=v[el.id]
+   else el.value=v[el.id]
+  }
+  scenery.value=p.scene
+  if(images[2])setBackground(images[2])
+  artwork.forEach((a,i)=>a.restore(images[i],p.mouths[i]))
+  $('mode').onchange()
+  scripts.duet=p.scripts.duet;scripts.solo=p.scripts.solo
+  $('scriptText').value=scripts[mode]
+  syncDuo();$('subtitles').onchange();$('showHook').onchange()
+  refreshStyle.sub();refreshStyle.title()
+  $('strength').oninput();$('Bstrength').oninput()
+  setFormat()
+  ;[...spots,single].forEach((point,i)=>Object.assign(point,p.positions[i]))
+  nodes.forEach((el,i)=>el.style.zIndex=i===p.front?2:1)
+  layout();drawTrail();reset()
+  if(saveMovie.href)URL.revokeObjectURL(saveMovie.href)
+  saveMovie.removeAttribute('href');saveMovie.hidden=true;note.textContent=''
+  titleInput.value=p.name
+  activeName=local?p.name:''
+  library.value=activeName
+  baseline=fingerprint()
+  images.length=0
+  message('Opened “'+p.name+'”. Edit and choose Generate & play.'+(missing.length?' Voice unavailable for '+missing.join(', ')+'. Check the replacement before saving.':''),!!missing.length)
+ }finally{for(const img of images)if(img)URL.revokeObjectURL(img.src)}
+}
+async function projectTask(fn){
+ if(busy)return
+ if(loading||take||pendingUploads)return message('Wait for speech, recording or image loading to finish.',true)
+ busy=true
+ const main=document.querySelector('main')
+ main.inert=true
+ try{await voicesLoaded;await fn()}
+ catch(err){message('Project operation failed. '+err.message+' Use Download copy if browser storage is unavailable.',true)}
+ finally{main.inert=false;busy=false}
+}
+$('saveProject').onclick=()=>projectTask(()=>saveProject(false))
+$('downloadProject').onclick=()=>projectTask(()=>saveProject(true))
+$('openProject').onclick=()=>projectTask(async()=>library.value?restore(await storage('get',library.value),true):message('Choose a saved project or use Open file.',true))
+$('importProject').onclick=()=>$('projectFile').click()
+$('projectFile').onchange=e=>{
+ const file=e.target.files[0]
+ e.target.value=''
+ if(file)projectTask(async()=>{check(file.size<53*1024*1024);await restore(JSON.parse(await file.text()),false)})
+}
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+  e.preventDefault()
+  if(!titleInput.value.trim()){titleInput.focus();message('Enter a project name first.',true);return}
+  projectTask(()=>saveProject(e.shiftKey))
+ }
+})
+baseline=fingerprint()
+voicesLoaded.then(()=>{if(!editedDuringStartup)baseline=fingerprint()})
+listProjects('').catch(()=>message('Browser storage unavailable. Use Download copy and Open file.',true))
+// Include drag, keyboard, timeline, and image edits that do not emit an input event.
+let wasDirty=false
+setInterval(()=>{
+ if(busy||loading||take||document.hidden)return
+ const changed=!!dirty()
+ if(changed!==wasDirty){
+  if(changed)message('Unsaved changes · Save project or press Ctrl+S. Change the name to keep a separate version.',true)
+  else if($('projectStatus').textContent.startsWith('Unsaved changes'))message('No unsaved changes.')
+  wasDirty=changed
+ }
+},750)
