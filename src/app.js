@@ -178,6 +178,10 @@ const delivery={
  excited:[1.09,[.45,2.35,1.1,2.15,.7],1.12,145],
  curious:[.98,[0,.35,-.2,1.55],1,240],
  surprised:[1.02,[1.7,.7,.2,1.1],1.09,280],
+ confident:[1.015,[.2,1,.15,.5,-1.5],1.07,205],
+ serious:[.90,[-.4,-.8,-.65,-1.65],.98,390],
+ skeptical:[.93,[.4,-1,.1,1.85,.35],.96,345],
+ worried:[1.035,[.65,1.55,.4,1.4,-.15],.91,305],
  sad:[.88,[0,-.35,-.75,-1.25],.81,420],
  calm:[.94,[.1,-.1,-.22,-.55],.91,315],
  angry:[1.025,[-.6,1.25,.25,.5,-2.3],1.34,170]
@@ -197,6 +201,10 @@ function direction(text,prefix,line){
   else if(/गुस्सा|बस करो/.test(text))mood='angry'
   else if(/वाह|कमाल|शानदार/.test(text))mood='excited'
   else if(/खुश|शुक्रिया|धन्यवाद/.test(text))mood='happy'
+  else if(/\b(i guarantee|trust me|i['’]ve got this|absolutely certain)\b/i.test(text))mood='confident'
+  else if(/\b(this is serious|listen carefully|i mean it|this is important)\b/i.test(text))mood='serious'
+  else if(/\b(are you sure|i doubt it|sounds unlikely|you expect me to believe)\b/i.test(text))mood='skeptical'
+  else if(/\b(i['’]m worried|i am worried|what if|i['’]m scared)\b/i.test(text))mood='worried'
   else if(/\b(sorry|lost|miss you|sad|lonely|unhappy)\b/i.test(text))mood='sad'
   else if(/\b(furious|angry|stop it|how dare you)\b/i.test(text))mood='angry'
   else if(/\b(oh no|wow|what the|no way)\b/i.test(text))mood='surprised'
@@ -301,7 +309,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses English cues and punctuation. Try [surprised] [mouth] or [sad] [head]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto uses English cues and punctuation. Try [confident], [serious], [skeptical], [worried] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -314,6 +322,10 @@ const manner={
  excited:[.2,12,4,-3,.12,0,92,3],
  surprised:[-.14,2,-6,-3,.21,0,105,-5],
  curious:[-.07,1,8,-2,.1,-2,73,3],
+ confident:[.085,5,-3,-4,-.09,1,62,2],
+ serious:[-.16,-7,0,1,-.16,3,24,4],
+ skeptical:[-.09,-3,11,-1,-.18,-2,42,-4],
+ worried:[-.13,-6,4,3,.14,-6,28,3],
  sad:[-.26,-14,5,6,-.25,-7,0,2],
  calm:[-.12,-8,2,1,-.08,0,20,0],
  angry:[.11,-5,2,1,-.29,9,60,5]
@@ -357,7 +369,7 @@ function performancePose(index){
  const ease=v=>Math.sin(Math.PI/2*Math.max(0,Math.min(1,v)))**2
  const delay=speaking?0:Math.min(165,duration*.2)
  const amount=ease((elapsed-delay)/Math.min(170,duration*.3))*ease((line.end+115-now)/215)
- const mood=speaking?line.mood:({angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
+ const mood=speaking?line.mood:({confident:'curious',serious:'serious',skeptical:'curious',worried:'worried',angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
  const [,lift,tilt,gaze,open,slope,,lean]=manner[mood]
  const side=Math.sign(spots[1-index].x-spots[index].x)||1
  const pulse=(center,width)=>Math.exp(-(((elapsed-center)/width)**2))
@@ -366,8 +378,8 @@ function performancePose(index){
  const no=/\b(no|never|nope|don't|can't)\b/i.test(line.text)
  const yes=/\b(yes|exactly|absolutely|sure)\b/i.test(line.text)
  const shake=speaking&&no?7*Math.sin(elapsed*.019)*pulse(360,325):0
- const nod=(!speaking||yes)?8*accent:0
- return {mood,speaking,duration,power:line.power,action:speaking?line.action:null,amount:a,accent,elapsed,curve:a*({sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
+ const nod=(!speaking||yes)?8*accent:mood==='confident'?6*pulse(440,230):0
+ return {mood,speaking,duration,power:line.power,action:speaking?line.action:null,amount:a,accent,elapsed,curve:a*({confident:10,serious:-4,skeptical:-7,worried:-16,sad:-19,angry:-13,happy:9,excited:8}[mood]||0),
   lift:a*lift,tilt:a*(side*tilt*(.8+.2*accent)+shake),down:a*(gaze+nod),
   gaze:a*gaze,open:1+a*open,slope:slope*a,lean:side*a*lean,side,swing:1+a*lift/25}
 }
@@ -380,6 +392,10 @@ function actFace(rig,p){
  if(!p||p.amount<.04)return
  const {mood,amount:a}=p
  const shapes={
+  confident:'M113 105Q131 96 151 106 M189 106Q209 96 227 105',
+  serious:'M112 106L151 111 M189 111L228 106',
+  skeptical:'M112 99Q133 76 153 97 M188 116L226 109',
+  worried:'M112 114Q136 110 150 94 M190 94Q204 110 228 114',
   angry:'M112 106L151 123 M189 123L228 106',
   sad:'M112 117Q132 118 148 99 M192 99Q208 118 228 117',
   surprised:'M116 100Q134 78 152 100 M188 100Q206 78 224 100',
@@ -423,8 +439,8 @@ function gestureArm(arm,i,dx,p){
  let x=idleX,y=idleY,ex=65-5*swing,ey=236,turn=164+24*swing,open=0
  if(p){
   const near=side===p.side,b=p.accent
-  const action=p.speaking?(p.action||({surprised:'mouth',curious:'chin',angry:'fold',happy:'wave',excited:'cheer',sad:'clasp'}[p.mood]||'talk')):
-   ({curious:'chin',sad:'clasp',surprised:'mouth'}[p.mood]||'listen')
+  const action=p.speaking?(p.action||({confident:'present',serious:'fold',skeptical:'chin',worried:'clasp',surprised:'mouth',curious:'chin',angry:'fold',happy:'wave',excited:'cheer',sad:'clasp'}[p.mood]||'talk')):
+   ({worried:'clasp',curious:'chin',sad:'clasp',surprised:'mouth'}[p.mood]||'listen')
   const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)}
   const t=p.elapsed-(p.speaking?0:160)
   const rise=ease(t/Math.min(390,p.duration*.42))
@@ -432,6 +448,7 @@ function gestureArm(arm,i,dx,p){
   const wave=Math.sin((t-310)*.012)*ease((t-290)/150)*(1-ease((t-1010)/350))
   // Hand centre, elbow guide, wrist angle, finger extension.
   let target=null
+  if(action==='present')target=near?[106+5*b,211-12*b,80,242,58+9*b,.94]:[60,239,90,235,-35,.08]
   if(action==='wave'&&near)target=[112+6*wave,166,96,218,8+20*wave,1]
   if(action==='cheer')target=[108+3*b,143-9*b,105,198,13,1]
   if(action==='fold')target=[-33,i?220:230,71,i?243:250,-86,0]
@@ -967,7 +984,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.7 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 3.8 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
