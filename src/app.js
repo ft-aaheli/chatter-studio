@@ -76,12 +76,25 @@ function frame(now){
  if(!take?.offline)renderFrame(now)
  requestAnimationFrame(frame)
 }
+let viewerFocus=0
+function focusAt(ms){
+ let weight=0
+ for(const line of turns){
+  if(!line.cta)continue
+  const d=Math.max(0,line.start-ms,ms-line.end)
+  if(d>=160)continue
+  const u=1-d/160
+  weight=Math.max(weight,u*u*(3-2*u))
+ }
+ return weight
+}
 function renderFrame(now){
  const t=now/1000, m=+$('motion').checked
  if(source)pos=Math.min(buffer.duration,ctx.currentTime-start)
  $('leadValue').value=$('lead').value+' ms'
  const ms=pos*1000+Number($('lead').value)
  const active=turns.find(v=>v.start<=ms&&ms<v.end)?.who
+ viewerFocus=focusAt(pos*1000)
  gait=measureGait()
  drawTrail()
  actors.forEach((draw,i)=>draw(t+i*1.2,m,active===i?ms:-1))
@@ -234,15 +247,19 @@ function warnTag(line,message){
 }
 function direction(text,prefix,line){
  let mood=$(prefix+'emotion').value,action
+ let cta=mood==='cta'
+ if(cta)mood='confident'
  text=text.replace(/\[([^\]\n]*)\]/g,(raw,value)=>{
   const key=value.trim().toLowerCase()
-  if(['mouth','head','chin','fold','wave','cheer','clasp'].includes(key))action=key
+  if(/^(?:cta|call[ _-]*to[ _-]*action)$/.test(key))cta=true
+  else if(['mouth','head','chin','fold','wave','cheer','clasp'].includes(key))action=key
   else if(Object.hasOwn(delivery,key)||key==='auto')mood=key
   else if(Object.hasOwn(aliases,key))mood=aliases[key]
   else warnTag(line,'Skipped unknown tag '+raw)
   return ' '
  }).replace(/[ \t]+/g,' ').replace(/ +([,.!?])/g,'$1').trim()
  if(!text){warnTag(line,'Skipped line without spoken words.');return null}
+ if(cta&&mood==='auto')mood='confident'
  if(mood==='auto'){
   const opening=text.trim().toLowerCase().replace(/^[“"'‘]+/,'')
   const hit=interjections.find(([word])=>opening===word||opening.startsWith(word)&&/^[\s,.!?…:—-]/.test(opening.slice(word.length)))
@@ -274,7 +291,7 @@ function direction(text,prefix,line){
  const strength=+$(prefix+'strength').value/100
  const scale=x=>1+strength*(x-1)
  const rate=Math.min(220,Math.max(100,Math.round(+$('rate').value*scale(pace))))
- return {text,mood,action,power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
+ return {text,mood,cta,action:action||(cta?'present':undefined),power:strength,rate,curve,gain:scale(gain),gap:250+strength*(gap-250),strength:mood==='neutral'?0:strength}
 }
 // Reset intonation at audible pauses. Estimate syllable accents from the
 // envelope so a long reply can have more than one emphatic word.
@@ -349,6 +366,7 @@ for(const prefix of ['','B']){
  const menu=document.createElement('select')
  menu.id=prefix+'emotion'
  menu.add(new Option('Auto · words & punctuation','auto'))
+ menu.add(new Option('CTA · face viewer','cta'))
  for(const name of Object.keys(delivery))menu.add(new Option(name[0].toUpperCase()+name.slice(1),name))
  label.append(menu)
  const amount=document.createElement('label')
@@ -363,7 +381,7 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Try [mysterious], [stunned], [explaining], [dreaming] or [laughing] for smiling speech. Unknown tags are flagged and skipped. Try [confused], [nervous], [proud], [playful] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Use A: [cta] [excited] What would you choose? Both characters face the viewer for this line. Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Try [mysterious], [stunned], [explaining], [dreaming] or [laughing] for smiling speech. Unknown tags are flagged and skipped. Try [confused], [nervous], [proud], [playful] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
@@ -470,7 +488,7 @@ function actFace(rig,p){
  }
  brows.setAttribute('d',shapes[mood])
  brows.setAttribute('transform','translate(0 108) scale(1 '+Math.min(1,a*1.65)+') translate(0 -108)')
- if(mood==='happy'&&a>.55)detail.setAttribute('d','M116 138Q134 112 152 138 M188 138Q206 112 224 138')
+ if(mood==='happy'&&viewerFocus<.5&&a>.55)detail.setAttribute('d','M116 138Q134 112 152 138 M188 138Q206 112 224 138')
 }
 // The sleeve bends at the elbow. Keep the hand above the torso and face artwork.
 // Common control points let the fingers uncurl continuously during a reach.
@@ -629,11 +647,16 @@ function animateAvatar(t,m,source,facing){
   const lean=sway*(source?2:1)
   rig.querySelector('.bounce').setAttribute('transform','translate(0 '+(-m*(beat*6+2*Math.sin(t*2)))+') rotate('+lean+' 170 260)')
   const p=rig.querySelector('.stride')?performancePose(index):null
+  if(p&&viewerFocus){
+   p.gaze*=1-viewerFocus
+   p.tilt*=1-.75*viewerFocus
+   p.open+=(1-p.open)*viewerFocus
+  }
 
   rig.querySelector('.hat').setAttribute('transform',(rig.id.endsWith('pogo')?'translate(0 19) scale(1 .81) ':'')+'rotate('+(m*(beat*9+Math.sin(3*t)*4))+' 170 75)')
   rig.querySelector('.features').setAttribute('transform','translate('+(170+26*yaw)+' 0) scale('+(1-.17*yaw*yaw)+' 1) translate(-170 0)')
   if(rig.querySelector('.stride')){actFace(rig,p);stride(rig,index,p,facing)}
-  rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.mood==='happy'&&p.amount>.55?0:p?.open??1))+') translate(0 -134)')
+  rig.querySelector('.blink').setAttribute('transform','translate(0 134) scale(1 '+(Math.min(1,.08+Math.abs(t%3.8-2)*11)*(p?.mood==='happy'&&viewerFocus<.5&&p.amount>.55?0:p?.open??1))+') translate(0 -134)')
   for(const eyes of rig.querySelectorAll('.pupils'))eyes.setAttribute('transform','translate('+6*yaw+' '+(p?.gaze||0)+')')
  }
  $('picture').setAttribute('transform','rotate('+sway+' 300 390)')
@@ -666,7 +689,7 @@ const group=(parent,start)=>{
 }
 const fox=group($('head'),5)
 const index=prefix?1:0
-let yaw=0,last=0
+let yaw=0,last=0,normalYaw=0
 return (t,m,ms)=>{
  const direction=Math.sign(spots[1-index].x-spots[index].x)||(index?-1:1)
  const setting=document.getElementById('look').value
@@ -675,7 +698,8 @@ return (t,m,ms)=>{
  const standing=!walking()||(buffer?!gait?.moving:motionCue(document.getElementById('scriptText').value.trim().replace(/^[AB]\s*[:：]/i,''))==='stand')
  const glance=!standing&&setting==='auto'&&phase>5.3&&phase<7.1
  const goal=mode==='solo'||setting==='front'||glance?0:direction*(standing?1.18:1)
- yaw+=(goal-yaw)*(1-Math.exp(-9*Math.min(.1,t-last)))
+ normalYaw=t<last?goal:normalYaw+(goal-normalYaw)*(1-Math.exp(-9*Math.min(.1,t-last)))
+ yaw=normalYaw*(1-viewerFocus)
  last=t
  const width=1-.17*yaw*yaw
  fox.setAttribute('transform','translate('+(300+59*yaw)+' 0) scale('+width+' 1) translate(-300 0)')
@@ -744,7 +768,7 @@ async function renderDialogue(text){
    }
    if(best&&(!beats.length||peak/22.05-beats.at(-1)>500))beats.push(peak/22.05)
   }
-  turns.push({who,start,end,text:style.text.trim(),speechStart:start+data.lead,mood:style.mood,action:style.action,power:style.power,beats})
+  turns.push({who,start,end,cta:style.cta,text:style.text.trim(),speechStart:start+data.lead,mood:style.mood,action:style.action,power:style.power,beats})
   events.push({t:start,p:'',name:'Rest'})
   for(const {p,t} of data.events)if(t<=end-start)events.push({p,t:start+t,name:shape(p.replace(/[ˈˌː]/g,''))})
   events.push({t:end,p:'',name:'Rest'})
@@ -1080,7 +1104,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 4.3 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 4.4 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1286,7 +1310,7 @@ captionControls.innerHTML=`
    #hookSettings .hookRow button:disabled{cursor:default;color:#716989}
    #hookSettings .hookRow input:invalid{border-color:#b54617}
   </style>
-  <small>Fill up to five hooks. Leave unused rows blank. Times are in seconds from the start of the video.</small>
+  <small>Check a hook to expand it. Uncheck to hide it and keep its text. Times are in seconds from the start of the video.</small>
   <div id="hookRows"></div>
   <small id="hookNote" role="status" style="display:block;margin:8px 0"></small>
   <strong style="font-size:13px">Style for all hooks</strong>
@@ -1297,13 +1321,13 @@ const hookSlots=Array.from({length:5},(_,i)=>{
  const row=document.createElement('div')
  row.className='hookRow'
  row.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center">
- <label><input type="checkbox" id="hookOn${n}" checked> Hook ${n}</label>
+ <label><input type="checkbox" id="hookOn${n}" ${i===0?"checked":""} aria-controls="hookBody${n}"> Hook ${n}</label>
  <button type="button" disabled title="Generate speech first, then jump to this hook">Go to start</button></div>
- <input id="hookText${k}" type="text" aria-label="Hook ${n} text" maxlength="60" placeholder="${i?'Optional hook':'Opening question'}">
+ <div id="hookBody${n}"><input id="hookText${k}" type="text" aria-label="Hook ${n} text" maxlength="60" placeholder="${i?'Optional hook':'Opening question'}">
  <div class="hookTimes">
  <label>Start (s)<input id="hookStart${n}" type="number" min="0" step="0.1" value="${i*5}" required></label>
  <label>Duration (s)<input id="hookSeconds${k}" type="number" min="0.1" step="0.1" value="3" required></label>
- </div>`
+ </div></div>`
  $('hookRows').append(row)
  const slot={n,on:$('hookOn'+n),text:$('hookText'+k),start:$('hookStart'+n),duration:$('hookSeconds'+k),jump:row.querySelector('button')}
  slot.jump.onclick=()=>{
@@ -1321,6 +1345,9 @@ function scheduleHooks(){
  const notes=[]
  hookSchedule=[]
  for(const s of hookSlots){
+  $('hookBody'+s.n).hidden=!s.on.checked
+  s.jump.hidden=!s.on.checked
+  s.on.setAttribute('aria-expanded',String(s.on.checked))
   s.jump.disabled=true
   const text=s.text.value.trim()
   if(!s.on.checked||!text)continue
@@ -1837,7 +1864,7 @@ function message(text,error=false){
  $('projectStatus').style.color=error?'#9a4116':'#206651'
 }
 function snapshot(){
- return {format:'Chatter Studio',version:1,name:titleInput.value.trim(),
+ return {format:'Chatter Studio',version:1,hookLayout:1,name:titleInput.value.trim(),
   scripts:{...scripts,[mode]:$('scriptText').value},
   settings:Object.fromEntries(fields.map(e=>[e.id,e.type==='checkbox'?e.checked:e.value])),
   positions:[...spots,single].map(p=>({x:p.x,y:p.y,manual:!!p.manual})),
@@ -1905,6 +1932,8 @@ const check=ok=>{if(!ok)throw Error('Invalid or incompatible project. Choose a C
 async function restore(p,local){
  check(p?.format==='Chatter Studio'&&p.version===1&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80)
  const v={...hookDefaults,...p.settings}
+ // Earlier 4.3 projects saved unused hooks as checked. Preserve all populated rows.
+ if(!p.hookLayout)for(let i=2;i<=5;i++)if(!String(v['hookText'+i]).trim())v['hookOn'+i]=false
  check(v&&['solo','duet'].every(k=>typeof p.scripts?.[k]==='string'&&p.scripts[k].length<=4000))
  check(Array.isArray(p.images)&&p.images.length===3&&['0','1','2','3','4','5','6','7','8','9','10'].includes(p.scene))
  check(Array.isArray(p.positions)&&p.positions.length===3)

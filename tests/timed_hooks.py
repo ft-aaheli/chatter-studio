@@ -15,6 +15,7 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as tmp:
   assert t.input_value('#hookText') and t.input_value('#hookStart1')=='0'
   assert not t.input_value('#hookText2')
   for n,(txt,start) in enumerate([('430 flights on reward points?',0),('How did it work?',11),('What else did they get?',27),('What about interest?',41),('How many points does Riff have?',53)],1):
+   t.check("#hookOn"+str(n))
    t.fill('#hookText'+(str(n) if n>1 else ''),txt)
    t.fill('#hookStart'+str(n),str(start))
   with t.expect_download() as dl:t.click('#downloadProject')
@@ -26,6 +27,7 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory() as tmp:
  t.check('#showHook')
  for n in range(1,6):
   k=str(n) if n>1 else ''
+  t.check("#hookOn"+str(n))
   t.fill('#hookText'+k,'Hook '+str(n))
   t.fill('#hookStart'+str(n),str(n-1))
   t.fill('#hookSeconds'+k,'0.7')
