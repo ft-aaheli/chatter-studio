@@ -22,6 +22,15 @@ def symbols(phone, uk):
 # Pitch offsets in semitones. The model supplies its own base pitch and stress.
 # Final values are stressed vowel length, punctuation duration, and loudness.
 DELIVERY={
+    'confused':([0.35, -1, 0.85, -0.55, 1.65], 1.16, 1.32, 0.97),
+    'nervous':([0.35, 1.6, 0.15, 1.8, 0.3], 1.03, 1.27, 0.93),
+    'scared':([2.4, 0.65, 2.3, 1.2, 1.85], 1.1, 1.26, 0.98),
+    'embarrassed':([1.4, 0.15, 0.75, -0.8, -1.5], 1.08, 1.28, 0.87),
+    'disappointed':([0.3, -0.4, -1.45, -1.1, -2.4], 1.18, 1.34, 0.9),
+    'proud':([0.2, 1.1, 1.65, 0.7, -1.1], 1.19, 1.08, 1.05),
+    'playful':([0.6, 2.35, -0.15, 1.75, 0.55], 1.08, 0.9, 1.04),
+    'sarcastic':([0.15, 1.85, 0.6, -1.75, -1.35], 1.27, 1.19, 0.96),
+
     'celebration':([1, 3.3, 1.4, 2.4, 0.2], 1.14, 0.87, 1.08),
     'amazement':([0.4, 3.2, 2.1, 0.2, 1.2], 1.22, 1.22, 1.04),
     'thinking':([-0.4, -1, 0.4, -0.4, 0.45], 1.2, 1.43, 0.94),
@@ -63,7 +72,9 @@ def controls(mood,strength,marks,count):
 
 def synth(lines, engine, rate, mood='neutral', strength=0):
     strength=max(0,min(1,float(strength)))
-    if mood not in DELIVERY: raise ValueError('Unsupported emotion')
+    if not isinstance(mood,str) or mood not in DELIVERY:
+        print('Unknown emotion, using neutral delivery',file=sys.stderr,flush=True)
+        mood,strength='neutral',0
     speed=np.array([max(.72,min(1.36,rate/155))],np.float32)
     chunks, events, offset = [], [], 0
     for line in lines:

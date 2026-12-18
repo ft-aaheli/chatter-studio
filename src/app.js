@@ -39,8 +39,8 @@ async function runScene(record){
  await ctx.resume()
  await fontReady
  if(!buffer){
-  const text=$('scriptText').value.trim()
-  if(!text)throw Error('Enter some text first.')
+  const text=$('scriptText').value
+  if(!text.trim())throw Error('Enter some text first.')
   const pcm=await renderDialogue(text)
   buffer=ctx.createBuffer(1,pcm.length,22050)
   renderTrack()
@@ -173,6 +173,15 @@ $('Bavatar').value='riff'
 $('Bengine').value='warm'
 // Delivery profiles: pace, pitch contour (semitones), gain, turn gap (ms).
 const delivery={
+ confused:[0.92, [0.35, -1, 0.85, -0.55, 1.65], 0.97, 360],
+ nervous:[1.08, [0.35, 1.6, 0.15, 1.8, 0.3], 0.93, 305],
+ scared:[1.07, [2.4, 0.65, 2.3, 1.2, 1.85], 0.98, 350],
+ embarrassed:[0.96, [1.4, 0.15, 0.75, -0.8, -1.5], 0.87, 385],
+ disappointed:[0.89, [0.3, -0.4, -1.45, -1.1, -2.4], 0.9, 420],
+ proud:[0.97, [0.2, 1.1, 1.65, 0.7, -1.1], 1.05, 285],
+ playful:[1.055, [0.6, 2.35, -0.15, 1.75, 0.55], 1.04, 180],
+ sarcastic:[0.91, [0.15, 1.85, 0.6, -1.75, -1.35], 0.96, 350],
+
  celebration:[1.08,[1,3.3,1.4,2.4,0.2],1.08,180],
  amazement:[0.94,[0.4,3.2,2.1,0.2,1.2],1.04,330],
  thinking:[0.91,[-0.4,-1,0.4,-0.4,0.45],0.94,410],
@@ -198,20 +207,48 @@ const delivery={
  angry:[1.025,[-.6,1.25,.25,.5,-2.3],1.34,170]
 }
 const interjections=Object.entries({"celebration":"hurray|hooray|yay|woohoo|woo-hoo|yippee|bravo","amazement":"wow|whoa|gosh|goodness","thinking":"hmm|um|uh|er|well","pain":"ouch|ow|agh","mistake":"oops|whoops","realization":"aha|bingo","relief":"phew|whew","disgust":"yuck|ew","annoyance":"ugh|humph","sad":"alas","sympathy":"aw|aww|oh no|oh dear","surprised":"oh"}).flatMap(([mood,list])=>list.split('|').map(word=>[word,mood])).sort((a,b)=>b[0].length-a[0].length)
+const aliases={excitement:'excited',anger:'angry',joy:'celebration',surprise:'surprised',hesitation:'thinking',discomfort:'pain',mistakes:'mistake',realisation:'realization',relieved:'relief',annoyed:'annoyance',sorrow:'sad',
+ confusion:'confused',puzzled:'confused',bewildered:'confused',perplexed:'confused',unsure:'confused',
+ fear:'scared',afraid:'scared',frightened:'scared',terrified:'scared',anxious:'nervous',nervousness:'nervous',
+ embarrassment:'embarrassed',shy:'embarrassed',disappointment:'disappointed',pride:'proud',sarcasm:'sarcastic',
+ teasing:'playful',amused:'playful',frustrated:'annoyance',disgusted:'disgust',amazed:'amazement',sympathetic:'sympathy',
+ shocked:'surprised',joyful:'celebration',thoughtful:'thinking',curiosity:'curious',sceptical:'skeptical',
+ sadness:'sad',happiness:'happy',upset:'sad',furious:'angry',joyous:'happy'}
+const warningBox=document.createElement('div')
+warningBox.id='scriptWarnings'
+warningBox.setAttribute('role','status')
+warningBox.style.cssText='white-space:pre-line;color:#804100;background:#fff3d7;padding:10px;border-radius:8px;margin:6px 0;font-size:13px;max-height:140px;overflow:auto'
+warningBox.hidden=true
+$('scriptText').after(warningBox)
+function clearWarnings(){warningBox.textContent='';warningBox.hidden=true}
+$('scriptText').addEventListener('input',clearWarnings)
+function warnTag(line,message){
+ warningBox.hidden=false
+ warningBox.textContent+=(warningBox.textContent?'\n':'')+'Line '+line+' · '+message
+}
 function direction(text,prefix,line){
- const cue=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
- if(cue)text=text.slice(cue[0].length)
- const tag=text.match(/^\s*\[([^\]]+)\]\s*/)
- let mood=tag?tag[1].trim().toLowerCase():$(prefix+'emotion').value
- if(tag)text=text.slice(tag[0].length)
- const after=text.match(/^\s*\[(mouth|head|chin|fold|wave|cheer|clasp)\]\s*/i)
- if(after)text=text.slice(after[0].length)
- const action=(cue||after)?.[1].toLowerCase()
- mood=({excitement:'excited',anger:'angry',joy:'celebration',surprise:'surprised',hesitation:'thinking',discomfort:'pain',mistakes:'mistake',realisation:'realization',relieved:'relief',annoyed:'annoyance',sorrow:'sad'})[mood]||mood
+ let mood=$(prefix+'emotion').value,action
+ text=text.replace(/\[([^\]\n]*)\]/g,(raw,value)=>{
+  const key=value.trim().toLowerCase()
+  if(['mouth','head','chin','fold','wave','cheer','clasp'].includes(key))action=key
+  else if(Object.hasOwn(delivery,key)||key==='auto')mood=key
+  else if(Object.hasOwn(aliases,key))mood=aliases[key]
+  else warnTag(line,'Skipped unknown tag '+raw)
+  return ' '
+ }).replace(/[ \t]+/g,' ').replace(/ +([,.!?])/g,'$1').trim()
+ if(!text){warnTag(line,'Skipped line without spoken words.');return null}
  if(mood==='auto'){
   const opening=text.trim().toLowerCase().replace(/^[“"'‘]+/,'')
   const hit=interjections.find(([word])=>opening===word||opening.startsWith(word)&&/^[\s,.!?…:—-]/.test(opening.slice(word.length)))
   if(hit&&!(hit[0]==='well'&&/^well[ -]\w/.test(opening)))mood=hit[1]
+  else if(/\b(i['’]m confused|i am confused|i don['’]t understand|what do you mean|that makes no sense)\b/i.test(text))mood='confused'
+  else if(/\b(i['’]m nervous|i feel anxious|butterflies in my stomach)\b/i.test(text))mood='nervous'
+  else if(/\b(i['’]m scared|i['’]m afraid|i['’]m terrified)\b/i.test(text))mood='scared'
+  else if(/\b(how embarrassing|i['’]m embarrassed)\b/i.test(text))mood='embarrassed'
+  else if(/\b(what a letdown|so disappointed|i['’]m disappointed)\b/i.test(text))mood='disappointed'
+  else if(/\b(so proud|i['’]m proud)\b/i.test(text))mood='proud'
+  else if(/\b(just kidding|only teasing)\b/i.test(text))mood='playful'
+  else if(/\b(yeah right|oh great, just what i needed)\b/i.test(text))mood='sarcastic'
   else if(/\b(i guarantee|trust me|i['’]ve got this|absolutely certain)\b/i.test(text))mood='confident'
   else if(/\b(this is serious|listen carefully|i mean it|this is important)\b/i.test(text))mood='serious'
   else if(/\b(are you sure|i doubt it|sounds unlikely|you expect me to believe)\b/i.test(text))mood='skeptical'
@@ -225,7 +262,7 @@ function direction(text,prefix,line){
   mood=/[!?！？]{2,}/.test(text)?'surprised':/[?？]/.test(text)?'curious':
    /[!！]/.test(text)?'excited':/…|\.\.\./.test(text)?'calm':'neutral'
  }
- if(!Object.hasOwn(delivery,mood))throw Error('Unknown emotion on line '+line+'. Try [happy] or [sad].')
+ if(!Object.hasOwn(delivery,mood)){warnTag(line,'Using neutral delivery.');mood='neutral'}
  if(!text.trim()||text.length>450)throw Error('Check spoken text on line '+line+' (1–450 characters).')
  const [pace,curve,gain,gap]=delivery[mood]
  const strength=+$(prefix+'strength').value/100
@@ -320,15 +357,15 @@ for(const prefix of ['','B']){
  }
 }
 const guidance=document.createElement('small')
-guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Try [confident], [serious], [skeptical], [worried] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
+guidance.textContent='Try A: [walk] [happy] Ready? or B: [stand] [curious] Wait, where? Tags stay out of captions. Auto hears opening words like Hurray!, Hmm, Ouch!, Oops, Phew and Aw. Use [relief] to change delivery without speaking the tag. Unknown tags are flagged and skipped. Try [confused], [nervous], [proud], [playful] or [surprised] [mouth]. Other gestures include [chin], [fold], [wave], [cheer] and [clasp].'
 $('scriptText').after(guidance)
 
 const actingLabel=document.createElement('label')
 actingLabel.innerHTML='<input id="acting" type="checkbox" checked> Expressive gestures &amp; walking'
 $('motion').closest('label').after(actingLabel)
 // Pace change, foot lift, tilt, gaze height, eye opening, brow slope, arm reach, torso lean.
-const reactionHands={"celebration":"cheer","amazement":"mouth","thinking":"chin","pain":"head","mistake":"mouth","realization":"present","relief":"clasp","disgust":"mouth","annoyance":"fold","sympathy":"clasp"}
-const basePose={"celebration":"excited","amazement":"surprised","thinking":"curious","pain":"sad","mistake":"worried","realization":"confident","relief":"calm","disgust":"skeptical","annoyance":"angry","sympathy":"worried"}
+const reactionHands={confused:'head',nervous:'clasp',scared:'mouth',embarrassed:'head',disappointed:'fold',proud:'present',playful:'wave',sarcastic:'fold',"celebration":"cheer","amazement":"mouth","thinking":"chin","pain":"head","mistake":"mouth","realization":"present","relief":"clasp","disgust":"mouth","annoyance":"fold","sympathy":"clasp"}
+const basePose={confused:'skeptical',nervous:'worried',scared:'surprised',embarrassed:'worried',disappointed:'sad',proud:'confident',playful:'happy',sarcastic:'skeptical',"celebration":"excited","amazement":"surprised","thinking":"curious","pain":"sad","mistake":"worried","realization":"confident","relief":"calm","disgust":"skeptical","annoyance":"angry","sympathy":"worried"}
 const manner={
  neutral:[0,0,2,0,0,0,32,1],
  happy:[.07,7,4,-2,-.12,0,65,2],
@@ -382,7 +419,7 @@ function performancePose(index){
  const ease=v=>Math.sin(Math.PI/2*Math.max(0,Math.min(1,v)))**2
  const delay=speaking?0:Math.min(165,duration*.2)
  const amount=ease((elapsed-delay)/Math.min(170,duration*.3))*ease((line.end+115-now)/215)
- const mood=speaking?(basePose[line.mood]||line.mood):({celebration:'happy',amazement:'curious',thinking:'curious',pain:'worried',mistake:'surprised',realization:'happy',relief:'happy',disgust:'skeptical',annoyance:'serious',sympathy:'calm',confident:'curious',serious:'serious',skeptical:'curious',worried:'worried',angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
+ const mood=speaking?(basePose[line.mood]||line.mood):({confused:'curious',nervous:'worried',scared:'worried',embarrassed:'calm',disappointed:'sad',proud:'happy',playful:'happy',sarcastic:'curious',celebration:'happy',amazement:'curious',thinking:'curious',pain:'worried',mistake:'surprised',realization:'happy',relief:'happy',disgust:'skeptical',annoyance:'serious',sympathy:'calm',confident:'curious',serious:'serious',skeptical:'curious',worried:'worried',angry:'surprised',excited:'happy',curious:'curious',surprised:'curious',sad:'sad',happy:'happy'}[line.mood]||'calm')
  const [,lift,tilt,gaze,open,slope,,lean]=manner[mood]
  const side=Math.sign(spots[1-index].x-spots[index].x)||1
  const pulse=(center,width)=>Math.exp(-(((elapsed-center)/width)**2))
@@ -636,15 +673,22 @@ $('mode').onchange=()=>{
 }
 $('engine').onchange=$('Bengine').onchange=reset
 async function renderDialogue(text){
- const lines=mode==='solo'?[text]:text.split(/\n/).filter(l=>l.trim())
+ clearWarnings()
+ const lines=mode==='solo'?[text]:text.split(/\n/)
  const parts=[]
  let total=0
  events=[];turns=[]
  for(const [i,line] of lines.entries()){
+  if(!line.trim())continue
+  if(mode!=='solo'&&/^\s*(?:\[[^\]]*\]\s*)+$/.test(line)){
+   warnTag(i+1,'Skipped direction without a speaker or dialogue: '+line.trim())
+   continue
+  }
   const match=mode==='solo'?['','A',line]:line.match(/^\s*([AB])\s*[:：]\s*(.+)/i)
   if(!match||!match[2].trim())throw Error('Check line '+(i+1)+' · Use A: or B: and up to 450 characters.')
   const who=Number(match[1].toUpperCase()==='B')
   const style=direction(cleanMotion(match[2]),who?'B':'',i+1)
+  if(!style)continue
   const engine=$(who?'Bengine':'engine').value, language='en'
   $('play').textContent='Generating '+(i+1)+' of '+lines.length+'…'
   const data=await speakLine(style,engine,language,i+1)
@@ -674,7 +718,8 @@ async function renderDialogue(text){
   parts.push(samples)
   total+=samples.length+(i<lines.length-1?Math.round(style.gap*22.05):0)
  }
- const result=new Int16Array(total)
+ if(!parts.length)throw Error("Add spoken words to at least one line.")
+ const result=new Int16Array(Math.round(turns.at(-1).start*22.05)+parts.at(-1).length)
  parts.forEach((part,i)=>result.set(part,Math.round(turns[i].start*22.05)))
  return result
 }
@@ -997,7 +1042,7 @@ framing.innerHTML='Framing <select id="framing"><option value="auto">Auto · mob
 $('format').closest('label').after(framing)
 $('framing').onchange=$('format').onchange=setFormat
 setFormat()
-document.querySelector('h1').textContent='Animation studio · Offline 3.9 · English'
+document.querySelector('h1').textContent='Animation studio · Offline 4.0 · English'
 // Movement cues carry forward until the next explicit change.
 function motionCue(text){
  const prefix=text.match(/^(?:\s*\[[^\]]+\])*/)[0]
@@ -1028,6 +1073,7 @@ function renderTrack(){
   if(!match)continue
   const cue=motionCue(match[2])
   state=cue||state
+  if(!match[2].replace(/\[[^\]]*\]/g, "").trim())continue
   const turn=buffer?turns[index]:null
   if(turn)turn.move=state
   const row=document.createElement('div')
